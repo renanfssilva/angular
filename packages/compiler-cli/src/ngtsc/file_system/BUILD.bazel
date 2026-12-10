@@ -1,17 +1,14 @@
+load("//tools:defaults.bzl", "ts_project")
+
 package(default_visibility = ["//visibility:public"])
 
-load("//tools:defaults.bzl", "ts_library")
-
-ts_library(
+ts_project(
     name = "file_system",
     srcs = ["index.ts"] + glob([
-        "src/*.ts",
+        "src/**/*.ts",
     ]),
     deps = [
-        "//packages:types",
-        "@npm//@types/fs-extra",
-        "@npm//@types/node",
-        "@npm//fs-extra",
-        "@npm//typescript",
+        "//:node_modules/@types/node",
+        "//:node_modules/typescript",
     ],
 )

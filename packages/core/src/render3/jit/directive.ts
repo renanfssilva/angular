@@ -1,32 +1,62 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {R3DirectiveMetadataFacade, getCompilerFacade} from '../../compiler/compiler_facade';
-import {R3ComponentMetadataFacade, R3QueryMetadataFacade} from '../../compiler/compiler_facade_interface';
+import {
+  getCompilerFacade,
+  JitCompilerUsage,
+  R3DirectiveMetadataFacade,
+} from '../../compiler/compiler_facade';
+import {
+  R3ComponentMetadataFacade,
+  R3QueryMetadataFacade,
+} from '../../compiler/compiler_facade_interface';
 import {resolveForwardRef} from '../../di/forward_ref';
 import {getReflect, reflectDependencies} from '../../di/jit/util';
 import {Type} from '../../interface/type';
-import {Query} from '../../metadata/di';
-import {Component, Directive, Input} from '../../metadata/directives';
-import {componentNeedsResolution, maybeQueueResolutionOfComponentResources} from '../../metadata/resource_loading';
+import type {Query} from '../../metadata/di';
+import type {Component, Directive, Input} from '../../metadata/directives';
+import {
+  componentNeedsResolution,
+  maybeQueueResolutionOfComponentResources,
+} from '../../metadata/resource_loading';
 import {ViewEncapsulation} from '../../metadata/view';
+import {flatten} from '../../util/array_utils';
+import {EMPTY_ARRAY, EMPTY_OBJ} from '../../util/empty';
 import {initNgDevMode} from '../../util/ng_dev_mode';
-import {getComponentDef, getDirectiveDef} from '../definition';
-import {EMPTY_ARRAY, EMPTY_OBJ} from '../empty';
+import {getComponentDef, getDirectiveDef, getPipeDef} from '../def_getters';
+import {depsTracker} from '../deps_tracker/deps_tracker';
 import {NG_COMP_DEF, NG_DIR_DEF, NG_FACTORY_DEF} from '../fields';
-import {ComponentType} from '../interfaces/definition';
-import {stringifyForError} from '../util/misc_utils';
+import {ComponentDef, ComponentType, DirectiveDefList, PipeDefList} from '../interfaces/definition';
+import {stringifyForError} from '../util/stringify_utils';
 
 import {angularCoreEnv} from './environment';
 import {getJitOptions} from './jit_options';
-import {flushModuleScopingQueueAsMuchAsPossible, patchComponentDefWithScope, transitiveScopesFor} from './module';
+import {
+  flushModuleScopingQueueAsMuchAsPossible,
+  patchComponentDefWithScope,
+  transitiveScopesFor,
+} from './module';
+import {isComponent, verifyStandaloneImport} from './util';
 
-
+/**
+ * Keep track of the compilation depth to avoid reentrancy issues during JIT compilation. This
+ * matters in the following scenario:
+ *
+ * Consider a component 'A' that extends component 'B', both declared in module 'M'. During
+ * the compilation of 'A' the definition of 'B' is requested to capture the inheritance chain,
+ * potentially triggering compilation of 'B'. If this nested compilation were to trigger
+ * `flushModuleScopingQueueAsMuchAsPossible` it may happen that module 'M' is still pending in the
+ * queue, resulting in 'A' and 'B' to be patched with the NgModule scope. As the compilation of
+ * 'A' is still in progress, this would introduce a circular dependency on its compilation. To avoid
+ * this issue, the module scope queue is only flushed for compilations at the depth 0, to ensure
+ * all compilations have finished.
+ */
+let compilationDepth = 0;
 
 /**
  * Compile an Angular component according to its decorator metadata, and patch the resulting
@@ -42,7 +72,7 @@ export function compileComponent(type: Type<any>, metadata: Component): void {
   // See the `initNgDevMode` docstring for more information.
   (typeof ngDevMode === 'undefined' || ngDevMode) && initNgDevMode();
 
-  let ngComponentDef: any = null;
+  let ngComponentDef: ComponentDef<unknown> | null = null;
 
   // Metadata may have resources which need to be resolved.
   maybeQueueResolutionOfComponentResources(type, metadata);
@@ -55,7 +85,18 @@ export function compileComponent(type: Type<any>, metadata: Component): void {
   Object.defineProperty(type, NG_COMP_DEF, {
     get: () => {
       if (ngComponentDef === null) {
-        const compiler = getCompilerFacade();
+        const compiler = getCompilerFacade({
+          usage: JitCompilerUsage.Decorator,
+          kind: 'component',
+          type: type,
+        });
+
+        if (metadata.foreignImports !== undefined) {
+          throw new Error(
+            `Foreign components are not supported in JIT mode. ` +
+              `Component '${type.name}' cannot specify 'foreignImports'.`,
+          );
+        }
 
         if (componentNeedsResolution(metadata)) {
           const error = [`Component '${type.name}' is not resolved:`];
@@ -64,6 +105,9 @@ export function compileComponent(type: Type<any>, metadata: Component): void {
           }
           if (metadata.styleUrls && metadata.styleUrls.length) {
             error.push(` - styleUrls: ${JSON.stringify(metadata.styleUrls)}`);
+          }
+          if (metadata.styleUrl) {
+            error.push(` - styleUrl: ${metadata.styleUrl}`);
           }
           error.push(`Did you run and wait for 'resolveComponentResources()'?`);
           throw new Error(error.join('\n'));
@@ -92,30 +136,67 @@ export function compileComponent(type: Type<any>, metadata: Component): void {
         }
 
         const templateUrl = metadata.templateUrl || `ng:///${type.name}/template.html`;
+        const baseMeta = directiveMetadata(type, metadata);
         const meta: R3ComponentMetadataFacade = {
-          ...directiveMetadata(type, metadata),
+          ...baseMeta,
           typeSourceSpan: compiler.createParseSourceSpan('Component', type.name, templateUrl),
-          template: metadata.template || '', preserveWhitespaces,
-          styles: metadata.styles || EMPTY_ARRAY,
+          template: metadata.template || '',
+          preserveWhitespaces,
+          styles:
+            typeof metadata.styles === 'string'
+              ? [metadata.styles]
+              : metadata.styles || EMPTY_ARRAY,
           animations: metadata.animations,
-          directives: [],
+          // JIT components are always compiled against an empty set of `declarations`. Instead, the
+          // `directiveDefs` and `pipeDefs` are updated at a later point:
+          //  * for NgModule-based components, they're set when the NgModule which declares the
+          //    component resolves in the module scoping queue
+          //  * for standalone components, they're set just below, after `compileComponent`.
+          declarations: [],
           changeDetection: metadata.changeDetection,
-          pipes: new Map(), encapsulation,
-          interpolation: metadata.interpolation,
+          encapsulation,
           viewProviders: metadata.viewProviders || null,
+          // We can't inspect whether any of the dependencies are actually directives, because they
+          // get patched on after compilation. That's why in JIT mode we consider that any
+          // dependency might be a directive dependency.
+          hasDirectiveDependencies:
+            !baseMeta.isStandalone || (metadata.imports != null && metadata.imports.length > 0),
         };
-        if (meta.usesInheritance) {
-          addDirectiveDefToUndecoratedParents(type);
+
+        compilationDepth++;
+        try {
+          if (meta.usesInheritance) {
+            addDirectiveDefToUndecoratedParents(type);
+          }
+          ngComponentDef = compiler.compileComponent(
+            angularCoreEnv,
+            templateUrl,
+            meta,
+          ) as ComponentDef<unknown>;
+
+          if (meta.isStandalone) {
+            // Patch the component definition for standalone components with `directiveDefs` and
+            // `pipeDefs` functions which lazily compute the directives/pipes available in the
+            // standalone component. Also set `dependencies` to the lazily resolved list of imports.
+            const imports: Type<any>[] = flatten(metadata.imports || EMPTY_ARRAY);
+            const {directiveDefs, pipeDefs} = getStandaloneDefFunctions(type, imports);
+            ngComponentDef.directiveDefs = directiveDefs;
+            ngComponentDef.pipeDefs = pipeDefs;
+            ngComponentDef.dependencies = () => imports.map(resolveForwardRef);
+          }
+        } finally {
+          // Ensure that the compilation depth is decremented even when the compilation failed.
+          compilationDepth--;
         }
 
-        ngComponentDef = compiler.compileComponent(angularCoreEnv, templateUrl, meta);
-
-        // When NgModule decorator executed, we enqueued the module definition such that
-        // it would only dequeue and add itself as module scope to all of its declarations,
-        // but only if  if all of its declarations had resolved. This call runs the check
-        // to see if any modules that are in the queue can be dequeued and add scope to
-        // their declarations.
-        flushModuleScopingQueueAsMuchAsPossible();
+        if (compilationDepth === 0) {
+          // When NgModule decorator executed, we enqueued the module definition such that
+          // it would only dequeue and add itself as module scope to all of its declarations,
+          // but only if  if all of its declarations had resolved. This call runs the check
+          // to see if any modules that are in the queue can be dequeued and add scope to
+          // their declarations.
+          flushModuleScopingQueueAsMuchAsPossible();
+        }
 
         // If component compilation is async, then the @NgModule annotation which declares the
         // component may execute and set an ngSelectorScope property on the component type. This
@@ -125,17 +206,88 @@ export function compileComponent(type: Type<any>, metadata: Component): void {
           const scopes = transitiveScopesFor(type.ngSelectorScope);
           patchComponentDefWithScope(ngComponentDef, scopes);
         }
+
+        if (metadata.schemas) {
+          if (meta.isStandalone) {
+            ngComponentDef.schemas = metadata.schemas;
+          } else {
+            throw new Error(
+              `The 'schemas' was specified for the ${stringifyForError(
+                type,
+              )} but is only valid on a component that is standalone.`,
+            );
+          }
+        } else if (meta.isStandalone) {
+          ngComponentDef.schemas = [];
+        }
       }
       return ngComponentDef;
+    },
+    set: (def: ComponentDef<unknown> | null) => {
+      ngComponentDef = def;
     },
     // Make the property configurable in dev mode to allow overriding in tests
     configurable: !!ngDevMode,
   });
 }
 
-function hasSelectorScope<T>(component: Type<T>): component is Type<T>&
-    {ngSelectorScope: Type<any>} {
-  return (component as{ngSelectorScope?: any}).ngSelectorScope !== undefined;
+/**
+ * Build memoized `directiveDefs` and `pipeDefs` functions for the component definition of a
+ * standalone component, which process `imports` and filter out directives and pipes. The use of
+ * memoized functions here allows for the delayed resolution of any `forwardRef`s present in the
+ * component's `imports`.
+ */
+function getStandaloneDefFunctions(
+  type: Type<any>,
+  imports: Type<any>[],
+): {
+  directiveDefs: () => DirectiveDefList;
+  pipeDefs: () => PipeDefList;
+} {
+  const directiveDefs = () => {
+    if (ngDevMode) {
+      for (const rawDep of imports) {
+        verifyStandaloneImport(rawDep, type);
+      }
+    }
+
+    if (!isComponent(type)) {
+      return [];
+    }
+
+    const scope = depsTracker.getStandaloneComponentScope(type, imports);
+
+    return [...scope.compilation.directives]
+      .map((p) => (getComponentDef(p) || getDirectiveDef(p))!)
+      .filter((d) => d !== null);
+  };
+
+  const pipeDefs = () => {
+    if (ngDevMode) {
+      for (const rawDep of imports) {
+        verifyStandaloneImport(rawDep, type);
+      }
+    }
+
+    if (!isComponent(type)) {
+      return [];
+    }
+
+    const scope = depsTracker.getStandaloneComponentScope(type, imports);
+
+    return [...scope.compilation.pipes].map((p) => getPipeDef(p)!).filter((d) => d !== null);
+  };
+
+  return {
+    directiveDefs,
+    pipeDefs,
+  };
+}
+
+function hasSelectorScope<T>(
+  component: Type<T>,
+): component is Type<T> & {ngSelectorScope: Type<any>} {
+  return (component as {ngSelectorScope?: any}).ngSelectorScope !== undefined;
 }
 
 /**
@@ -157,8 +309,16 @@ export function compileDirective(type: Type<any>, directive: Directive | null): 
         // that use `@Directive()` with no selector. In that case, pass empty object to the
         // `directiveMetadata` function instead of null.
         const meta = getDirectiveMetadata(type, directive || {});
-        ngDirectiveDef =
-            getCompilerFacade().compileDirective(angularCoreEnv, meta.sourceMapUrl, meta.metadata);
+        const compiler = getCompilerFacade({
+          usage: JitCompilerUsage.Decorator,
+          kind: 'directive',
+          type,
+        });
+        ngDirectiveDef = compiler.compileDirective(
+          angularCoreEnv,
+          meta.sourceMapUrl,
+          meta.metadata,
+        );
       }
       return ngDirectiveDef;
     },
@@ -170,7 +330,7 @@ export function compileDirective(type: Type<any>, directive: Directive | null): 
 function getDirectiveMetadata(type: Type<any>, metadata: Directive) {
   const name = type && type.name;
   const sourceMapUrl = `ng:///${name}/ɵdir.js`;
-  const compiler = getCompilerFacade();
+  const compiler = getCompilerFacade({usage: JitCompilerUsage.Decorator, kind: 'directive', type});
   const facade = directiveMetadata(type as ComponentType<any>, metadata);
   facade.typeSourceSpan = compiler.createParseSourceSpan('Directive', name, sourceMapUrl);
   if (facade.usesInheritance) {
@@ -186,11 +346,17 @@ function addDirectiveFactoryDef(type: Type<any>, metadata: Directive | Component
     get: () => {
       if (ngFactoryDef === null) {
         const meta = getDirectiveMetadata(type, metadata);
-        const compiler = getCompilerFacade();
+        const compiler = getCompilerFacade({
+          usage: JitCompilerUsage.Decorator,
+          kind: 'directive',
+          type,
+        });
         ngFactoryDef = compiler.compileFactory(angularCoreEnv, `ng:///${type.name}/ɵfac.js`, {
-          ...meta.metadata,
-          injectFn: 'directiveInject',
-          target: compiler.R3FactoryTarget.Directive
+          name: meta.metadata.name,
+          type: meta.metadata.type,
+          typeArgumentCount: 0,
+          deps: reflectDependencies(type),
+          target: compiler.FactoryTarget.Directive,
         });
       }
       return ngFactoryDef;
@@ -215,21 +381,30 @@ export function directiveMetadata(type: Type<any>, metadata: Directive): R3Direc
 
   return {
     name: type.name,
+    // g3-only legacyOptionalChaining: true,
+    legacyOptionalChaining: false, // 3p-only
     type: type,
-    typeArgumentCount: 0,
     selector: metadata.selector !== undefined ? metadata.selector : null,
-    deps: reflectDependencies(type),
     host: metadata.host || EMPTY_OBJ,
     propMetadata: propMetadata,
     inputs: metadata.inputs || EMPTY_ARRAY,
     outputs: metadata.outputs || EMPTY_ARRAY,
     queries: extractQueriesMetadata(type, propMetadata, isContentQuery),
     lifecycle: {usesOnChanges: reflect.hasLifecycleHook(type, 'ngOnChanges')},
-    typeSourceSpan: null !,
+    // Indicate that this directive requires the `ɵɵcontrolCreate` instruction to be generated.
+    controlCreate: reflect.hasLifecycleHook(type, 'ɵngControlCreate')
+      ? {passThroughInput: null}
+      : null,
+    typeSourceSpan: null!,
     usesInheritance: !extendsDirectlyFromObject(type),
     exportAs: extractExportAs(metadata.exportAs),
     providers: metadata.providers || null,
-    viewQueries: extractQueriesMetadata(type, propMetadata, isViewQuery)
+    viewQueries: extractQueriesMetadata(type, propMetadata, isViewQuery),
+    isStandalone: metadata.standalone === undefined ? true : !!metadata.standalone,
+    hostDirectives:
+      metadata.hostDirectives?.map((directive) =>
+        typeof directive === 'function' ? {directive} : directive,
+      ) || null,
   };
 }
 
@@ -244,15 +419,18 @@ function addDirectiveDefToUndecoratedParents(type: Type<any>) {
   while (parent && parent !== objPrototype) {
     // Since inheritance works if the class was annotated already, we only need to add
     // the def if there are no annotations and the def hasn't been created already.
-    if (!getDirectiveDef(parent) && !getComponentDef(parent) &&
-        shouldAddAbstractDirective(parent)) {
+    if (
+      !Object.hasOwn(parent, NG_DIR_DEF) &&
+      !Object.hasOwn(parent, NG_COMP_DEF) &&
+      shouldAddAbstractDirective(parent)
+    ) {
       compileDirective(parent, null);
     }
     parent = Object.getPrototypeOf(parent);
   }
 }
 
-function convertToR3QueryPredicate(selector: any): any|string[] {
+function convertToR3QueryPredicate(selector: any): any | string[] {
   return typeof selector === 'string' ? splitByComma(selector) : resolveForwardRef(selector);
 }
 
@@ -263,35 +441,48 @@ export function convertToR3QueryMetadata(propertyName: string, ann: Query): R3Qu
     descendants: ann.descendants,
     first: ann.first,
     read: ann.read ? ann.read : null,
-    static: !!ann.static
+    static: !!ann.static,
+    emitDistinctChangesOnly: !!ann.emitDistinctChangesOnly,
+    isSignal: !!ann.isSignal,
   };
 }
 function extractQueriesMetadata(
-    type: Type<any>, propMetadata: {[key: string]: any[]},
-    isQueryAnn: (ann: any) => ann is Query): R3QueryMetadataFacade[] {
-  const queriesMeta: R3QueryMetadataFacade[] = [];
+  type: Type<any>,
+  propMetadata: {[key: string]: any[]},
+  isQueryAnn: (ann: any) => ann is Query,
+): R3QueryMetadataFacade[] {
+  const signalQueriesMeta: R3QueryMetadataFacade[] = [];
+  const decoratorQueriesMeta: R3QueryMetadataFacade[] = [];
   for (const field in propMetadata) {
-    if (propMetadata.hasOwnProperty(field)) {
+    if (Object.hasOwn(propMetadata, field)) {
       const annotations = propMetadata[field];
-      annotations.forEach(ann => {
+      annotations.forEach((ann) => {
         if (isQueryAnn(ann)) {
           if (!ann.selector) {
             throw new Error(
-                `Can't construct a query for the property "${field}" of ` +
-                `"${stringifyForError(type)}" since the query selector wasn't defined.`);
+              `Can't construct a query for the property "${field}" of ` +
+                `"${stringifyForError(type)}" since the query selector wasn't defined.`,
+            );
           }
           if (annotations.some(isInputAnnotation)) {
             throw new Error(`Cannot combine @Input decorators with query decorators`);
           }
-          queriesMeta.push(convertToR3QueryMetadata(field, ann));
+          const queryMeta = convertToR3QueryMetadata(field, ann);
+          if (queryMeta.isSignal) {
+            signalQueriesMeta.push(queryMeta);
+          } else {
+            decoratorQueriesMeta.push(queryMeta);
+          }
         }
       });
     }
   }
-  return queriesMeta;
+
+  // We match the behavior of AOT here by having signal queries first, then the decorator queries.
+  return [...signalQueriesMeta, ...decoratorQueriesMeta];
 }
 
-function extractExportAs(exportAs: string | undefined): string[]|null {
+function extractExportAs(exportAs: string | undefined): string[] | null {
   return exportAs === undefined ? null : splitByComma(exportAs);
 }
 
@@ -310,18 +501,24 @@ function isInputAnnotation(value: any): value is Input {
 }
 
 function splitByComma(value: string): string[] {
-  return value.split(',').map(piece => piece.trim());
+  return value.split(',').map((piece) => piece.trim());
 }
 
 const LIFECYCLE_HOOKS = [
-  'ngOnChanges', 'ngOnInit', 'ngOnDestroy', 'ngDoCheck', 'ngAfterViewInit', 'ngAfterViewChecked',
-  'ngAfterContentInit', 'ngAfterContentChecked'
+  'ngOnChanges',
+  'ngOnInit',
+  'ngOnDestroy',
+  'ngDoCheck',
+  'ngAfterViewInit',
+  'ngAfterViewChecked',
+  'ngAfterContentInit',
+  'ngAfterContentChecked',
 ];
 
 function shouldAddAbstractDirective(type: Type<any>): boolean {
   const reflect = getReflect();
 
-  if (LIFECYCLE_HOOKS.some(hookName => reflect.hasLifecycleHook(type, hookName))) {
+  if (LIFECYCLE_HOOKS.some((hookName) => reflect.hasLifecycleHook(type, hookName))) {
     return true;
   }
 
@@ -334,9 +531,14 @@ function shouldAddAbstractDirective(type: Type<any>): boolean {
       const current = annotations[i];
       const metadataName = current.ngMetadataName;
 
-      if (isInputAnnotation(current) || isContentQuery(current) || isViewQuery(current) ||
-          metadataName === 'Output' || metadataName === 'HostBinding' ||
-          metadataName === 'HostListener') {
+      if (
+        isInputAnnotation(current) ||
+        isContentQuery(current) ||
+        isViewQuery(current) ||
+        metadataName === 'Output' ||
+        metadataName === 'HostBinding' ||
+        metadataName === 'HostListener'
+      ) {
         return true;
       }
     }

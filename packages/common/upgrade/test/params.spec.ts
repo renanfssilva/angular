@@ -1,9 +1,9 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
 import {AngularJSUrlCodec} from '../src/params';
@@ -74,6 +74,15 @@ describe('AngularJSUrlCodec', () => {
       expect(() => {
         codec.parse('http://foo.bar', 'abc');
       }).toThrowError('Invalid URL (http://foo.bar) with base (abc)');
+    });
+  });
+
+  describe('decodeSearch', () => {
+    it('should decode a search param named like an Object.prototype member', () => {
+      expect(codec.decodeSearch('hasOwnProperty=foo&bar=baz')).toEqual({
+        hasOwnProperty: 'foo',
+        bar: 'baz',
+      });
     });
   });
 });

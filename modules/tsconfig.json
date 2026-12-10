@@ -8,11 +8,12 @@
     "moduleResolution": "node",
     "outDir": "../dist/all/",
     "noImplicitAny": true,
+    "stableTypeOrdering": true,
     "noFallthroughCasesInSwitch": true,
     "paths": {
       "selenium-webdriver": ["../node_modules/@types/selenium-webdriver/index.d.ts"],
       "rxjs/*": ["../node_modules/rxjs/*"],
-      "@angular/*": ["../dist/all/@angular/*"]
+      "@angular/*": ["../dist/packages-dist/@angular/*"]
     },
     "rootDir": ".",
     "inlineSourceMap": true,
@@ -22,12 +23,7 @@
     "target": "es5",
     "types": ["angular"]
   },
-  "exclude": [
-    "benchmarks_external",
-    "payload_tests",
-    "playground/",
-    "benchmarks/"
-  ],
+  "exclude": ["payload_tests", "playground/", "benchmarks/"],
   "angularCompilerOptions": {
     "skipTemplateCodegen": true
   }

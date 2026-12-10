@@ -1,64 +1,90 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {assertDefined, assertEqual, throwError} from '../util/assert';
+import {
+  assertDefined,
+  assertEqual,
+  assertIndexInRange,
+  assertLessThan,
+  assertNumber,
+  throwError,
+} from '../util/assert';
 
-import {getComponentDef, getNgModuleDef} from './definition';
+import {getNgModuleDef} from './def_getters';
 import {LContainer} from './interfaces/container';
 import {DirectiveDef} from './interfaces/definition';
+import {TIcu} from './interfaces/i18n';
+import {NodeInjectorOffset} from './interfaces/injector';
 import {TNode} from './interfaces/node';
 import {isLContainer, isLView} from './interfaces/type_checks';
-import {LView, TVIEW, TView} from './interfaces/view';
+import {
+  DECLARATION_COMPONENT_VIEW,
+  HEADER_OFFSET,
+  LView,
+  T_HOST,
+  TVIEW,
+  TView,
+} from './interfaces/view';
 
 // [Assert functions do not constraint type when they are guarded by a truthy
 // expression.](https://github.com/microsoft/TypeScript/issues/37295)
 
-
 export function assertTNodeForLView(tNode: TNode, lView: LView) {
-  tNode.hasOwnProperty('tView_') && assertEqual(
-                                        (tNode as any as{tView_: TView}).tView_, lView[TVIEW],
-                                        'This TNode does not belong to this LView.');
+  assertTNodeForTView(tNode, lView[TVIEW]);
 }
 
-export function assertComponentType(
-    actual: any,
-    msg: string = 'Type passed in is not ComponentType, it does not have \'ɵcmp\' property.') {
-  if (!getComponentDef(actual)) {
-    throwError(msg);
+export function assertTNodeCreationIndex(lView: LView, index: number) {
+  const adjustedIndex = index + HEADER_OFFSET;
+  assertIndexInRange(lView, adjustedIndex);
+  assertLessThan(
+    adjustedIndex,
+    lView[TVIEW].bindingStartIndex,
+    'TNodes should be created before any bindings',
+  );
+}
+
+export function assertTNodeForTView(tNode: TNode, tView: TView) {
+  assertTNode(tNode);
+  const tData = tView.data;
+  for (let i = HEADER_OFFSET; i < tData.length; i++) {
+    if (tData[i] === tNode) {
+      return;
+    }
+  }
+  throwError('This TNode does not belong to this TView.');
+}
+
+export function assertTNode(tNode: TNode) {
+  assertDefined(tNode, 'TNode must be defined');
+  if (!(tNode && typeof tNode === 'object' && Object.hasOwn(tNode, 'directiveStylingLast'))) {
+    throwError('Not of type TNode, got: ' + tNode);
+  }
+}
+
+export function assertTIcu(tIcu: TIcu) {
+  assertDefined(tIcu, 'Expected TIcu to be defined');
+  if (!(typeof tIcu.currentCaseLViewIndex === 'number')) {
+    throwError('Object is not of TIcu type.');
   }
 }
 
 export function assertNgModuleType(
-    actual: any,
-    msg: string = 'Type passed in is not NgModuleType, it does not have \'ɵmod\' property.') {
+  actual: any,
+  msg: string = "Type passed in is not NgModuleType, it does not have 'ɵmod' property.",
+) {
   if (!getNgModuleDef(actual)) {
     throwError(msg);
   }
 }
 
-export function assertPreviousIsParent(isParent: boolean) {
-  assertEqual(isParent, true, 'previousOrParentTNode should be a parent');
-}
-
 export function assertHasParent(tNode: TNode | null) {
-  assertDefined(tNode, 'previousOrParentTNode should exist!');
-  assertDefined(tNode !.parent, 'previousOrParentTNode should have a parent');
-}
-
-export function assertDataNext(lView: LView, index: number, arr?: any[]) {
-  if (arr == null) arr = lView;
-  assertEqual(
-      arr.length, index, `index ${index} expected to be at the end of arr (length ${arr.length})`);
-}
-
-export function assertLContainerOrUndefined(value: any): asserts value is LContainer|undefined|
-    null {
-  value && assertEqual(isLContainer(value), true, 'Expecting LContainer or undefined or null');
+  assertDefined(tNode, 'currentTNode should exist!');
+  assertDefined(tNode!.parent, 'currentTNode should have a parent');
 }
 
 export function assertLContainer(value: any): asserts value is LContainer {
@@ -66,7 +92,7 @@ export function assertLContainer(value: any): asserts value is LContainer {
   assertEqual(isLContainer(value), true, 'Expecting LContainer');
 }
 
-export function assertLViewOrUndefined(value: any): asserts value is LView|null|undefined {
+export function assertLViewOrUndefined(value: any): asserts value is LView | null | undefined {
   value && assertEqual(isLView(value), true, 'Expecting LView or undefined or null');
 }
 
@@ -77,12 +103,18 @@ export function assertLView(value: any): asserts value is LView {
 
 export function assertFirstCreatePass(tView: TView, errMessage?: string) {
   assertEqual(
-      tView.firstCreatePass, true, errMessage || 'Should only be called in first create pass.');
+    tView.firstCreatePass,
+    true,
+    errMessage || 'Should only be called in first create pass.',
+  );
 }
 
 export function assertFirstUpdatePass(tView: TView, errMessage?: string) {
   assertEqual(
-      tView.firstUpdatePass, true, errMessage || 'Should only be called in first update pass.');
+    tView.firstUpdatePass,
+    true,
+    errMessage || 'Should only be called in first update pass.',
+  );
 }
 
 /**
@@ -92,6 +124,62 @@ export function assertFirstUpdatePass(tView: TView, errMessage?: string) {
 export function assertDirectiveDef<T>(obj: any): asserts obj is DirectiveDef<T> {
   if (obj.type === undefined || obj.selectors == undefined || obj.inputs === undefined) {
     throwError(
-        `Expected a DirectiveDef/ComponentDef and this object does not seem to have the expected shape.`);
+      `Expected a DirectiveDef/ComponentDef and this object does not seem to have the expected shape.`,
+    );
   }
+}
+
+export function assertIndexInDeclRange(tView: TView, index: number) {
+  assertBetween(HEADER_OFFSET, tView.bindingStartIndex, index);
+}
+
+export function assertIndexInExpandoRange(lView: LView, index: number) {
+  const tView = lView[1];
+  assertBetween(tView.expandoStartIndex, lView.length, index);
+}
+
+export function assertBetween(lower: number, upper: number, index: number) {
+  if (!(lower <= index && index < upper)) {
+    throwError(`Index out of range (expecting ${lower} <= ${index} < ${upper})`);
+  }
+}
+
+export function assertProjectionSlots(lView: LView, errMessage?: string) {
+  assertDefined(lView[DECLARATION_COMPONENT_VIEW], 'Component views should exist.');
+  assertDefined(
+    lView[DECLARATION_COMPONENT_VIEW][T_HOST]!.projection,
+    errMessage ||
+      'Components with projection nodes (<ng-content>) must have projection slots defined.',
+  );
+}
+
+export function assertParentView(lView: LView | null, errMessage?: string) {
+  assertDefined(
+    lView,
+    errMessage || "Component views should always have a parent view (component's host view)",
+  );
+}
+
+/**
+ * This is a basic sanity check that the `injectorIndex` seems to point to what looks like a
+ * NodeInjector data structure.
+ *
+ * @param lView `LView` which should be checked.
+ * @param injectorIndex index into the `LView` where the `NodeInjector` is expected.
+ */
+export function assertNodeInjector(lView: LView, injectorIndex: number) {
+  assertIndexInExpandoRange(lView, injectorIndex);
+  assertIndexInExpandoRange(lView, injectorIndex + NodeInjectorOffset.PARENT);
+  assertNumber(lView[injectorIndex + 0], 'injectorIndex should point to a bloom filter');
+  assertNumber(lView[injectorIndex + 1], 'injectorIndex should point to a bloom filter');
+  assertNumber(lView[injectorIndex + 2], 'injectorIndex should point to a bloom filter');
+  assertNumber(lView[injectorIndex + 3], 'injectorIndex should point to a bloom filter');
+  assertNumber(lView[injectorIndex + 4], 'injectorIndex should point to a bloom filter');
+  assertNumber(lView[injectorIndex + 5], 'injectorIndex should point to a bloom filter');
+  assertNumber(lView[injectorIndex + 6], 'injectorIndex should point to a bloom filter');
+  assertNumber(lView[injectorIndex + 7], 'injectorIndex should point to a bloom filter');
+  assertNumber(
+    lView[injectorIndex + NodeInjectorOffset.PARENT],
+    'injectorIndex should point to parent injector',
+  );
 }

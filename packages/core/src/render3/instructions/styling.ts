@@ -1,54 +1,65 @@
 /**
-* @license
-* Copyright Google Inc. All Rights Reserved.
-*
-* Use of this source code is governed by an MIT-style license that can be
-* found in the LICENSE file at https://angular.io/license
-*/
+ * @license
+ * Copyright Google LLC All Rights Reserved.
+ *
+ * Use of this source code is governed by an MIT-style license that can be
+ * found in the LICENSE file at https://angular.dev/license
+ */
 
-import {SafeValue, unwrapSafeValue} from '../../sanitization/bypass';
-import {stylePropNeedsSanitization, ɵɵsanitizeStyle} from '../../sanitization/sanitization';
-import {StyleSanitizeFn} from '../../sanitization/style_sanitizer';
+import {formatRuntimeError, RuntimeErrorCode} from '../../errors';
+import {
+  BypassType,
+  getSanitizationBypassType,
+  SafeValue,
+  unwrapSafeValue,
+} from '../../sanitization/bypass';
 import {KeyValueArray, keyValueArrayGet, keyValueArraySet} from '../../util/array_utils';
-import {assertDefined, assertEqual, assertLessThan, assertNotEqual, throwError} from '../../util/assert';
+import {
+  assertDefined,
+  assertEqual,
+  assertLessThan,
+  assertNotEqual,
+  throwError,
+} from '../../util/assert';
 import {EMPTY_ARRAY} from '../../util/empty';
 import {concatStringsWithSpace, stringify} from '../../util/stringify';
 import {assertFirstUpdatePass} from '../assert';
 import {bindingUpdated} from '../bindings';
+import {AttributeMarker} from '../interfaces/attribute_marker';
 import {DirectiveDef} from '../interfaces/definition';
-import {AttributeMarker, TAttributes, TNode, TNodeFlags, TNodeType} from '../interfaces/node';
-import {RElement, Renderer3} from '../interfaces/renderer';
-import {SanitizerFn} from '../interfaces/sanitization';
-import {TStylingKey, TStylingRange, getTStylingRangeNext, getTStylingRangeNextDuplicate, getTStylingRangePrev, getTStylingRangePrevDuplicate} from '../interfaces/styling';
-import {HEADER_OFFSET, LView, RENDERER, TData, TView} from '../interfaces/view';
+import {TAttributes, TNode, TNodeFlags, TNodeType} from '../interfaces/node';
+import {Renderer} from '../interfaces/renderer';
+import {RElement} from '../interfaces/renderer_dom';
+import {
+  getTStylingRangeNext,
+  getTStylingRangeNextDuplicate,
+  getTStylingRangePrev,
+  getTStylingRangePrevDuplicate,
+  TStylingKey,
+  TStylingRange,
+} from '../interfaces/styling';
+import {LView, RENDERER, TData, TView} from '../interfaces/view';
 import {applyStyling} from '../node_manipulation';
-import {getCurrentDirectiveIndex, getCurrentStyleSanitizer, getLView, getSelectedIndex, getTView, incrementBindingIndex, setCurrentStyleSanitizer} from '../state';
+import {
+  getCurrentDirectiveDef,
+  getLView,
+  getSelectedIndex,
+  getTView,
+  incrementBindingIndex,
+} from '../state';
 import {insertTStylingBinding} from '../styling/style_binding_list';
-import {getLastParsedKey, getLastParsedValue, parseClassName, parseClassNameNext, parseStyle, parseStyleNext} from '../styling/styling_parser';
+import {
+  getLastParsedKey,
+  getLastParsedValue,
+  parseClassName,
+  parseClassNameNext,
+  parseStyle,
+  parseStyleNext,
+} from '../styling/styling_parser';
 import {NO_CHANGE} from '../tokens';
 import {getNativeByIndex} from '../util/view_utils';
+
 import {setDirectiveInputsWhichShadowsStyling} from './property';
-
-
-/**
- * Sets the current style sanitizer function which will then be used
- * within all follow-up prop and map-based style binding instructions
- * for the given element.
- *
- * Note that once styling has been applied to the element (i.e. once
- * `advance(n)` is executed or the hostBindings/template function exits)
- * then the active `sanitizerFn` will be set to `null`. This means that
- * once styling is applied to another element then a another call to
- * `styleSanitizer` will need to be made.
- *
- * @param sanitizerFn The sanitization function that will be used to
- *       process style prop/value entries.
- *
- * @codeGenApi
- */
-export function ɵɵstyleSanitizer(sanitizer: StyleSanitizeFn | null): void {
-  setCurrentStyleSanitizer(sanitizer);
-}
 
 /**
  * Update a style binding on an element with the provided value.
@@ -63,8 +74,6 @@ export function ɵɵstyleSanitizer(sanitizer: StyleSanitizeFn | null): void {
  * @param prop A valid CSS property.
  * @param value New value to write (`null` or an empty string to remove).
  * @param suffix Optional suffix. Used with scalar values to add unit such as `px`.
- *        Note that when a suffix is provided then the underlying sanitizer will
- *        be ignored.
  *
  * Note that this will apply the provided style value to the host element if this function is called
  * within a host binding function.
@@ -72,8 +81,10 @@ export function ɵɵstyleSanitizer(sanitizer: StyleSanitizeFn | null): void {
  * @codeGenApi
  */
 export function ɵɵstyleProp(
-    prop: string, value: string | number | SafeValue | undefined | null,
-    suffix?: string | null): typeof ɵɵstyleProp {
+  prop: string,
+  value: string | number | SafeValue | undefined | null,
+  suffix?: string | null,
+): typeof ɵɵstyleProp {
   checkStylingProperty(prop, value, suffix, false);
   return ɵɵstyleProp;
 }
@@ -93,12 +104,10 @@ export function ɵɵstyleProp(
  *
  * @codeGenApi
  */
-export function ɵɵclassProp(
-    className: string, value: boolean | undefined | null): typeof ɵɵclassProp {
+export function ɵɵclassProp(className: string, value: any): typeof ɵɵclassProp {
   checkStylingProperty(className, value, null, true);
   return ɵɵclassProp;
 }
-
 
 /**
  * Update style bindings using an object literal on an element.
@@ -119,10 +128,11 @@ export function ɵɵclassProp(
  *
  * @codeGenApi
  */
-export function ɵɵstyleMap(styles: {[styleName: string]: any} | string | undefined | null): void {
+export function ɵɵstyleMap(
+  styles: {[styleName: string]: any} | string | undefined | null | NO_CHANGE,
+): void {
   checkStylingMap(styleKeyValueArraySet, styleStringParser, styles, false);
 }
-
 
 /**
  * Parse text as style and add values to KeyValueArray.
@@ -138,7 +148,6 @@ export function styleStringParser(keyValueArray: KeyValueArray<any>, text: strin
     styleKeyValueArraySet(keyValueArray, getLastParsedKey(text), getLastParsedValue(text));
   }
 }
-
 
 /**
  * Update class bindings using an object literal or class-string on an element.
@@ -159,8 +168,16 @@ export function styleStringParser(keyValueArray: KeyValueArray<any>, text: strin
  * @codeGenApi
  */
 export function ɵɵclassMap(
-    classes: {[className: string]: boolean | undefined | null} | string | undefined | null): void {
-  checkStylingMap(keyValueArraySet, classStringParser, classes, true);
+  classes:
+    | {[className: string]: boolean | undefined | null}
+    | string
+    | string[]
+    | Set<string>
+    | undefined
+    | null
+    | NO_CHANGE,
+): void {
+  checkStylingMap(classKeyValueArraySet, classStringParser, classes, true);
 }
 
 /**
@@ -183,12 +200,15 @@ export function classStringParser(keyValueArray: KeyValueArray<any>, text: strin
  *
  * @param prop property name.
  * @param value binding value.
- * @param suffixOrSanitizer suffix or sanitization function
+ * @param suffix suffix for the property (e.g. `em` or `px`)
  * @param isClassBased `true` if `class` change (`false` if `style`)
  */
 export function checkStylingProperty(
-    prop: string, value: any | NO_CHANGE,
-    suffixOrSanitizer: SanitizerFn | string | undefined | null, isClassBased: boolean): void {
+  prop: string,
+  value: any | NO_CHANGE,
+  suffix: string | undefined | null,
+  isClassBased: boolean,
+): void {
   const lView = getLView();
   const tView = getTView();
   // Styling instructions use 2 slots per binding.
@@ -199,19 +219,50 @@ export function checkStylingProperty(
     stylingFirstUpdatePass(tView, prop, bindingIndex, isClassBased);
   }
   if (value !== NO_CHANGE && bindingUpdated(lView, bindingIndex, value)) {
-    // This is a work around. Once PR#34480 lands the sanitizer is passed explicitly and this line
-    // can be removed.
-    let styleSanitizer: StyleSanitizeFn|null;
-    if (suffixOrSanitizer == null) {
-      if (styleSanitizer = getCurrentStyleSanitizer()) {
-        suffixOrSanitizer = styleSanitizer as any;
-      }
+    if (ngDevMode && !isClassBased) {
+      warnInvalidStylePropValue(prop, value);
     }
-    const tNode = tView.data[getSelectedIndex() + HEADER_OFFSET] as TNode;
+    const tNode = tView.data[getSelectedIndex()] as TNode;
     updateStyling(
-        tView, tNode, lView, lView[RENDERER], prop,
-        lView[bindingIndex + 1] = normalizeAndApplySuffixOrSanitizer(value, suffixOrSanitizer),
-        isClassBased, bindingIndex);
+      tView,
+      tNode,
+      lView,
+      lView[RENDERER],
+      prop,
+      (lView[bindingIndex + 1] = normalizeSuffix(value, suffix)),
+      isClassBased,
+      bindingIndex,
+    );
+  }
+}
+
+function warnInvalidStylePropValue(prop: string, value: unknown): void {
+  if (
+    value == null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    getSanitizationBypassType(value) === BypassType.Style
+  ) {
+    return;
+  }
+
+  console.warn(
+    formatRuntimeError(
+      RuntimeErrorCode.INVALID_STYLE_PROP_VALUE,
+      `\`[style.${prop}]\` was bound to an invalid value. ` +
+        `Expected a string, number, SafeValue, null, or undefined, but received ` +
+        `\`${typeof value}\` (\`${stringifyInvalidStylePropValue(value)}\`).`,
+    ),
+  );
+}
+
+function stringifyInvalidStylePropValue(value: unknown): string {
+  try {
+    return stringify(value);
+  } catch {
+    // Invalid values may have throwing accessors or conversion methods. A development diagnostic
+    // must not interrupt the binding update when the value cannot be represented in the warning.
+    return '[unstringifiable value]';
   }
 }
 
@@ -219,18 +270,18 @@ export function checkStylingProperty(
  * Common code between `ɵɵclassMap` and `ɵɵstyleMap`.
  *
  * @param keyValueArraySet (See `keyValueArraySet` in "util/array_utils") Gets passed in as a
- * function so that
- *        `style` can pass in version which does sanitization. This is done for tree shaking
- *        purposes.
+ *        function so that `style` can be processed. This is done for tree shaking purposes.
  * @param stringParser Parser used to parse `value` if `string`. (Passed in as `style` and `class`
  *        have different parsers.)
  * @param value bound value from application
  * @param isClassBased `true` if `class` change (`false` if `style`)
  */
 export function checkStylingMap(
-    keyValueArraySet: (keyValueArray: KeyValueArray<any>, key: string, value: any) => void,
-    stringParser: (styleKeyValueArray: KeyValueArray<any>, text: string) => void,
-    value: any|NO_CHANGE, isClassBased: boolean): void {
+  keyValueArraySet: (keyValueArray: KeyValueArray<any>, key: string, value: any) => void,
+  stringParser: (styleKeyValueArray: KeyValueArray<any>, text: string) => void,
+  value: any | NO_CHANGE,
+  isClassBased: boolean,
+): void {
   const tView = getTView();
   const bindingIndex = incrementBindingIndex(2);
   if (tView.firstUpdatePass) {
@@ -240,15 +291,17 @@ export function checkStylingMap(
   if (value !== NO_CHANGE && bindingUpdated(lView, bindingIndex, value)) {
     // `getSelectedIndex()` should be here (rather than in instruction) so that it is guarded by the
     // if so as not to read unnecessarily.
-    const tNode = tView.data[getSelectedIndex() + HEADER_OFFSET] as TNode;
+    const tNode = tView.data[getSelectedIndex()] as TNode;
     if (hasStylingInputShadow(tNode, isClassBased) && !isInHostBindings(tView, bindingIndex)) {
       if (ngDevMode) {
         // verify that if we are shadowing then `TData` is appropriately marked so that we skip
         // processing this binding in styling resolution.
         const tStylingKey = tView.data[bindingIndex];
         assertEqual(
-            Array.isArray(tStylingKey) ? tStylingKey[1] : tStylingKey, false,
-            'Styling linked list shadow input should be marked as \'false\'');
+          Array.isArray(tStylingKey) ? tStylingKey[1] : tStylingKey,
+          false,
+          "Styling linked list shadow input should be marked as 'false'",
+        );
       }
       // VE does not concatenate the static portion like we are doing here.
       // Instead VE just ignores the static completely if dynamic binding is present.
@@ -257,10 +310,11 @@ export function checkStylingMap(
       // the binding has removed it. This would confuse `[ngStyle]`/`[ngClass]` to do the wrong
       // thing as it would think that the static portion was removed. For this reason we
       // concatenate it so that `[ngStyle]`/`[ngClass]`  can continue to work on changed.
-      let staticPrefix = isClassBased ? tNode.classes : tNode.styles;
-      ngDevMode && isClassBased === false && staticPrefix !== null &&
-          assertEqual(
-              staticPrefix.endsWith(';'), true, 'Expecting static portion to end with \';\'');
+      let staticPrefix = isClassBased ? tNode.classesWithoutHost : tNode.stylesWithoutHost;
+      ngDevMode &&
+        isClassBased === false &&
+        staticPrefix !== null &&
+        assertEqual(staticPrefix.endsWith(';'), true, "Expecting static portion to end with ';'");
       if (staticPrefix !== null) {
         // We want to make sure that falsy values of `value` become empty strings.
         value = concatStringsWithSpace(staticPrefix, value ? value : '');
@@ -270,9 +324,15 @@ export function checkStylingMap(
       setDirectiveInputsWhichShadowsStyling(tView, tNode, lView, value, isClassBased);
     } else {
       updateStylingMap(
-          tView, tNode, lView, lView[RENDERER], lView[bindingIndex + 1],
-          lView[bindingIndex + 1] = toStylingKeyValueArray(keyValueArraySet, stringParser, value),
-          isClassBased, bindingIndex);
+        tView,
+        tNode,
+        lView,
+        lView[RENDERER],
+        lView[bindingIndex + 1],
+        (lView[bindingIndex + 1] = toStylingKeyValueArray(keyValueArraySet, stringParser, value)),
+        isClassBased,
+        bindingIndex,
+      );
     }
   }
 }
@@ -289,16 +349,20 @@ function isInHostBindings(tView: TView, bindingIndex: number): boolean {
 }
 
 /**
-* Collects the necessary information to insert the binding into a linked list of style bindings
-* using `insertTStylingBinding`.
-*
-* @param tView `TView` where the binding linked list will be stored.
-* @param tStylingKey Property/key of the binding.
-* @param bindingIndex Index of binding associated with the `prop`
-* @param isClassBased `true` if `class` change (`false` if `style`)
-*/
+ * Collects the necessary information to insert the binding into a linked list of style bindings
+ * using `insertTStylingBinding`.
+ *
+ * @param tView `TView` where the binding linked list will be stored.
+ * @param tStylingKey Property/key of the binding.
+ * @param bindingIndex Index of binding associated with the `prop`
+ * @param isClassBased `true` if `class` change (`false` if `style`)
+ */
 function stylingFirstUpdatePass(
-    tView: TView, tStylingKey: TStylingKey, bindingIndex: number, isClassBased: boolean): void {
+  tView: TView,
+  tStylingKey: TStylingKey,
+  bindingIndex: number,
+  isClassBased: boolean,
+): void {
   ngDevMode && assertFirstUpdatePass(tView);
   const tData = tView.data;
   if (tData[bindingIndex + 1] === null) {
@@ -307,7 +371,8 @@ function stylingFirstUpdatePass(
     // itself to the list.
     // `getSelectedIndex()` should be here (rather than in instruction) so that it is guarded by the
     // if so as not to read unnecessarily.
-    const tNode = tData[getSelectedIndex() + HEADER_OFFSET] as TNode;
+    const tNode = tData[getSelectedIndex()] as TNode;
+    ngDevMode && assertDefined(tNode, 'TNode expected');
     const isHostBindings = isInHostBindings(tView, bindingIndex);
     if (hasStylingInputShadow(tNode, isClassBased) && tStylingKey === null && !isHostBindings) {
       // `tStylingKey === null` implies that we are either `[style]` or `[class]` binding.
@@ -336,8 +401,12 @@ function stylingFirstUpdatePass(
  * @param isClassBased `true` if `class` (`false` if `style`)
  */
 export function wrapInStaticStylingKey(
-    tData: TData, tNode: TNode, stylingKey: TStylingKey, isClassBased: boolean): TStylingKey {
-  const hostDirectiveDef = getHostDirectiveDef(tData);
+  tData: TData,
+  tNode: TNode,
+  stylingKey: TStylingKey,
+  isClassBased: boolean,
+): TStylingKey {
+  const hostDirectiveDef = getCurrentDirectiveDef(tData);
   let residual = isClassBased ? tNode.residualClasses : tNode.residualStyles;
   if (hostDirectiveDef === null) {
     // We are in template node.
@@ -345,7 +414,7 @@ export function wrapInStaticStylingKey(
     // styling and there is no need to collect them again. We know that we are the first styling
     // instruction because the `TNode.*Bindings` points to 0 (nothing has been inserted yet).
     const isFirstStylingInstructionInTemplate =
-        (isClassBased ? tNode.classBindings : tNode.styleBindings) as any as number === 0;
+      ((isClassBased ? tNode.classBindings : tNode.styleBindings) as any as number) === 0;
     if (isFirstStylingInstructionInTemplate) {
       // It would be nice to be able to get the statics from `mergeAttrs`, however, at this point
       // they are already merged and it would not be possible to figure which property belongs where
@@ -360,10 +429,15 @@ export function wrapInStaticStylingKey(
     // This means that we need to compute the residual.
     const directiveStylingLast = tNode.directiveStylingLast;
     const isFirstStylingInstructionInHostBinding =
-        directiveStylingLast === -1 || tData[directiveStylingLast] !== hostDirectiveDef;
+      directiveStylingLast === -1 || tData[directiveStylingLast] !== hostDirectiveDef;
     if (isFirstStylingInstructionInHostBinding) {
-      stylingKey =
-          collectStylingFromDirectives(hostDirectiveDef, tData, tNode, stylingKey, isClassBased);
+      stylingKey = collectStylingFromDirectives(
+        hostDirectiveDef,
+        tData,
+        tNode,
+        stylingKey,
+        isClassBased,
+      );
       if (residual === null) {
         // - If `null` than either:
         //    - Template styling instruction already ran and it has consumed the static
@@ -377,10 +451,17 @@ export function wrapInStaticStylingKey(
           // then there is nothing to do since this operation can only produce less static keys, not
           // more.)
           templateStylingKey = collectStylingFromDirectives(
-              null, tData, tNode, templateStylingKey[1] /* unwrap previous statics */,
-              isClassBased);
-          templateStylingKey =
-              collectStylingFromTAttrs(templateStylingKey, tNode.attrs, isClassBased);
+            null,
+            tData,
+            tNode,
+            templateStylingKey[1] /* unwrap previous statics */,
+            isClassBased,
+          );
+          templateStylingKey = collectStylingFromTAttrs(
+            templateStylingKey,
+            tNode.attrs,
+            isClassBased,
+          );
           setTemplateHeadTStylingKey(tData, tNode, isClassBased, templateStylingKey);
         }
       } else {
@@ -412,8 +493,11 @@ export function wrapInStaticStylingKey(
  * @param isClassBased `true` if `class` (`false` if `style`)
  * @return `TStylingKey` if found or `undefined` if not found.
  */
-function getTemplateHeadTStylingKey(tData: TData, tNode: TNode, isClassBased: boolean): TStylingKey|
-    undefined {
+function getTemplateHeadTStylingKey(
+  tData: TData,
+  tNode: TNode,
+  isClassBased: boolean,
+): TStylingKey | undefined {
   const bindings = isClassBased ? tNode.classBindings : tNode.styleBindings;
   if (getTStylingRangeNext(bindings) === 0) {
     // There does not seem to be a styling instruction in the `template`.
@@ -434,7 +518,7 @@ function getTemplateHeadTStylingKey(tData: TData, tNode: TNode, isClassBased: bo
  * method allows us to update the first template instruction `TStylingKey` with a new value.
  *
  * Assume:
- * ```
+ * ```angular-ts
  * <div my-dir style="color: red" [style.color]="tmplExp"></div>
  *
  * @Directive({
@@ -447,7 +531,7 @@ function getTemplateHeadTStylingKey(tData: TData, tNode: TNode, isClassBased: bo
  * ```
  *
  * when `[style.color]="tmplExp"` executes it creates this data structure.
- * ```
+ * ```ts
  *  ['', 'color', 'color', 'red', 'width', '100px'],
  * ```
  *
@@ -457,14 +541,14 @@ function getTemplateHeadTStylingKey(tData: TData, tNode: TNode, isClassBased: bo
  * `color' and 'width`)
  *
  * When `'[style.color]': 'dirExp',` executes we need to insert a new data into the linked list.
- * ```
+ * ```ts
  *  ['', 'color', 'width', '100px'],  // newly inserted
  *  ['', 'color', 'color', 'red', 'width', '100px'], // this is wrong
  * ```
  *
  * Notice that the template statics is now wrong as it incorrectly contains `width` so we need to
  * update it like so:
- * ```
+ * ```ts
  *  ['', 'color', 'width', '100px'],
  *  ['', 'color', 'color', 'red'],    // UPDATE
  * ```
@@ -475,11 +559,18 @@ function getTemplateHeadTStylingKey(tData: TData, tNode: TNode, isClassBased: bo
  * @param tStylingKey New `TStylingKey` which is replacing the old one.
  */
 function setTemplateHeadTStylingKey(
-    tData: TData, tNode: TNode, isClassBased: boolean, tStylingKey: TStylingKey): void {
+  tData: TData,
+  tNode: TNode,
+  isClassBased: boolean,
+  tStylingKey: TStylingKey,
+): void {
   const bindings = isClassBased ? tNode.classBindings : tNode.styleBindings;
-  ngDevMode && assertNotEqual(
-                   getTStylingRangeNext(bindings), 0,
-                   'Expecting to have at least one template styling binding.');
+  ngDevMode &&
+    assertNotEqual(
+      getTStylingRangeNext(bindings),
+      0,
+      'Expecting to have at least one template styling binding.',
+    );
   tData[getTStylingRangePrev(bindings)] = tStylingKey;
 }
 
@@ -493,21 +584,26 @@ function setTemplateHeadTStylingKey(
  * @param tNode `TNode` which contains the directive range.
  * @param isClassBased `true` if `class` (`false` if `style`)
  */
-function collectResidual(tData: TData, tNode: TNode, isClassBased: boolean): KeyValueArray<any>|
-    null {
-  let residual: KeyValueArray<any>|null|undefined = undefined;
+function collectResidual(
+  tData: TData,
+  tNode: TNode,
+  isClassBased: boolean,
+): KeyValueArray<any> | null {
+  let residual: KeyValueArray<any> | null | undefined = undefined;
   const directiveEnd = tNode.directiveEnd;
   ngDevMode &&
-      assertNotEqual(
-          tNode.directiveStylingLast, -1,
-          'By the time this function gets called at least one hostBindings-node styling instruction must have executed.');
+    assertNotEqual(
+      tNode.directiveStylingLast,
+      -1,
+      'By the time this function gets called at least one hostBindings-node styling instruction must have executed.',
+    );
   // We add `1 + tNode.directiveStart` because we need to skip the current directive (as we are
   // collecting things after the last `hostBindings` directive which had a styling instruction.)
   for (let i = 1 + tNode.directiveStylingLast; i < directiveEnd; i++) {
     const attrs = (tData[i] as DirectiveDef<any>).hostAttrs;
-    residual = collectStylingFromTAttrs(residual, attrs, isClassBased) as KeyValueArray<any>| null;
+    residual = collectStylingFromTAttrs(residual, attrs, isClassBased) as KeyValueArray<any> | null;
   }
-  return collectStylingFromTAttrs(residual, tNode.attrs, isClassBased) as KeyValueArray<any>| null;
+  return collectStylingFromTAttrs(residual, tNode.attrs, isClassBased) as KeyValueArray<any> | null;
 }
 
 /**
@@ -523,11 +619,15 @@ function collectResidual(tData: TData, tNode: TNode, isClassBased: boolean): Key
  * @param isClassBased `true` if `class` (`false` if `style`)
  */
 function collectStylingFromDirectives(
-    hostDirectiveDef: DirectiveDef<any>| null, tData: TData, tNode: TNode, stylingKey: TStylingKey,
-    isClassBased: boolean): TStylingKey {
+  hostDirectiveDef: DirectiveDef<any> | null,
+  tData: TData,
+  tNode: TNode,
+  stylingKey: TStylingKey,
+  isClassBased: boolean,
+): TStylingKey {
   // We need to loop because there can be directives which have `hostAttrs` but don't have
   // `hostBindings` so this loop catches up to the current directive..
-  let currentDirective: DirectiveDef<any>|null = null;
+  let currentDirective: DirectiveDef<any> | null = null;
   const directiveEnd = tNode.directiveEnd;
   let directiveStylingLast = tNode.directiveStylingLast;
   if (directiveStylingLast === -1) {
@@ -559,8 +659,10 @@ function collectStylingFromDirectives(
  * @param isClassBased `true` if `class` (`false` if `style`)
  */
 function collectStylingFromTAttrs(
-    stylingKey: TStylingKey | undefined, attrs: TAttributes | null,
-    isClassBased: boolean): TStylingKey {
+  stylingKey: TStylingKey | undefined,
+  attrs: TAttributes | null,
+  isClassBased: boolean,
+): TStylingKey {
   const desiredMarker = isClassBased ? AttributeMarker.Classes : AttributeMarker.Styles;
   let currentMarker = AttributeMarker.ImplicitAttributes;
   if (attrs !== null) {
@@ -571,26 +673,18 @@ function collectStylingFromTAttrs(
       } else {
         if (currentMarker === desiredMarker) {
           if (!Array.isArray(stylingKey)) {
-            stylingKey = stylingKey === undefined ? [] : ['', stylingKey] as any;
+            stylingKey = stylingKey === undefined ? [] : (['', stylingKey] as any);
           }
           keyValueArraySet(
-              stylingKey as KeyValueArray<any>, item, isClassBased ? true : attrs[++i]);
+            stylingKey as KeyValueArray<any>,
+            item,
+            isClassBased ? true : attrs[++i],
+          );
         }
       }
     }
   }
   return stylingKey === undefined ? null : stylingKey;
-}
-
-/**
- * Retrieve the current `DirectiveDef` which is active when `hostBindings` style instruction is
- * being executed (or `null` if we are in `template`.)
- *
- * @param tData Current `TData` where the `DirectiveDef` will be looked up at.
- */
-export function getHostDirectiveDef(tData: TData): DirectiveDef<any>|null {
-  const currentDirectiveIndex = getCurrentDirectiveIndex();
-  return currentDirectiveIndex === -1 ? null : tData[currentDirectiveIndex] as DirectiveDef<any>;
 }
 
 /**
@@ -615,27 +709,32 @@ export function getHostDirectiveDef(tData: TData): DirectiveDef<any>|null {
  * keep additional `Map` to keep track of duplicates or items which have not yet been visited.
  *
  * @param keyValueArraySet (See `keyValueArraySet` in "util/array_utils") Gets passed in as a
- * function so that
- *        `style` can pass in version which does sanitization. This is done for tree shaking
- *        purposes.
+ *        function so that `style` can be processed. This is done
+ *        for tree shaking purposes.
  * @param stringParser The parser is passed in so that it will be tree shakable. See
  *        `styleStringParser` and `classStringParser`
  * @param value The value to parse/convert to `KeyValueArray`
  */
 export function toStylingKeyValueArray(
-    keyValueArraySet: (keyValueArray: KeyValueArray<any>, key: string, value: any) => void,
-    stringParser: (styleKeyValueArray: KeyValueArray<any>, text: string) => void,
-    value: string|string[]|{[key: string]: any}|SafeValue|null|undefined): KeyValueArray<any> {
+  keyValueArraySet: (keyValueArray: KeyValueArray<any>, key: string, value: any) => void,
+  stringParser: (styleKeyValueArray: KeyValueArray<any>, text: string) => void,
+  value: string | string[] | Set<string> | {[key: string]: any} | SafeValue | null | undefined,
+): KeyValueArray<any> {
   if (value == null /*|| value === undefined */ || value === '') return EMPTY_ARRAY as any;
   const styleKeyValueArray: KeyValueArray<any> = [] as any;
-  const unwrappedValue = unwrapSafeValue(value) as string | string[] | {[key: string]: any};
+  const unwrappedValue = unwrapSafeValue(value) as
+    string | string[] | Set<string> | {[key: string]: any};
   if (Array.isArray(unwrappedValue)) {
     for (let i = 0; i < unwrappedValue.length; i++) {
       keyValueArraySet(styleKeyValueArray, unwrappedValue[i], true);
     }
+  } else if (unwrappedValue instanceof Set) {
+    for (const current of unwrappedValue) {
+      keyValueArraySet(styleKeyValueArray, current, true);
+    }
   } else if (typeof unwrappedValue === 'object') {
     for (const key in unwrappedValue) {
-      if (unwrappedValue.hasOwnProperty(key)) {
+      if (Object.hasOwn(unwrappedValue, key)) {
         keyValueArraySet(styleKeyValueArray, key, unwrappedValue[key]);
       }
     }
@@ -643,25 +742,46 @@ export function toStylingKeyValueArray(
     stringParser(styleKeyValueArray, unwrappedValue);
   } else {
     ngDevMode &&
-        throwError('Unsupported styling type ' + typeof unwrappedValue + ': ' + unwrappedValue);
+      throwError(
+        'Unsupported styling type: ' + typeof unwrappedValue + ' (' + unwrappedValue + ')',
+      );
   }
   return styleKeyValueArray;
 }
 
 /**
- * Set a `value` for a `key` taking style sanitization into account.
+ * Set a `value` for a `key`.
  *
  * See: `keyValueArraySet` for details
  *
  * @param keyValueArray KeyValueArray to add to.
- * @param key Style key to add. (This key will be checked if it needs sanitization)
- * @param value The value to set (If key needs sanitization it will be sanitized)
+ * @param key Style key to add.
+ * @param value The value to set.
  */
 export function styleKeyValueArraySet(keyValueArray: KeyValueArray<any>, key: string, value: any) {
-  if (stylePropNeedsSanitization(key)) {
-    value = ɵɵsanitizeStyle(value);
+  ngDevMode && warnInvalidStylePropValue(key, value);
+  keyValueArraySet(keyValueArray, key, unwrapSafeValue(value));
+}
+
+/**
+ * Class-binding-specific function for setting the `value` for a `key`.
+ *
+ * See: `keyValueArraySet` for details
+ *
+ * @param keyValueArray KeyValueArray to add to.
+ * @param key Style key to add.
+ * @param value The value to set.
+ */
+export function classKeyValueArraySet(keyValueArray: KeyValueArray<any>, key: unknown, value: any) {
+  // We use `classList.add` to eventually add the CSS classes to the DOM node. Any value passed into
+  // `add` is stringified and added to the `class` attribute, e.g. even null, undefined or numbers
+  // will be added. Stringify the key here so that our internal data structure matches the value in
+  // the DOM. The only exceptions are empty strings and strings that contain spaces for which
+  // the browser throws an error. We ignore such values, because the error is somewhat cryptic.
+  const stringKey = String(key);
+  if (stringKey !== '' && !stringKey.includes(' ')) {
+    keyValueArraySet(keyValueArray, stringKey, value);
   }
-  keyValueArraySet(keyValueArray, key, value);
 }
 
 /**
@@ -683,25 +803,31 @@ export function styleKeyValueArraySet(keyValueArray: KeyValueArray<any>, key: st
  * @param bindingIndex Binding index of the binding.
  */
 function updateStylingMap(
-    tView: TView, tNode: TNode, lView: LView, renderer: Renderer3,
-    oldKeyValueArray: KeyValueArray<any>, newKeyValueArray: KeyValueArray<any>,
-    isClassBased: boolean, bindingIndex: number) {
-  if (oldKeyValueArray as KeyValueArray<any>| NO_CHANGE === NO_CHANGE) {
+  tView: TView,
+  tNode: TNode,
+  lView: LView,
+  renderer: Renderer,
+  oldKeyValueArray: KeyValueArray<any>,
+  newKeyValueArray: KeyValueArray<any>,
+  isClassBased: boolean,
+  bindingIndex: number,
+) {
+  if ((oldKeyValueArray as KeyValueArray<any> | NO_CHANGE) === NO_CHANGE) {
     // On first execution the oldKeyValueArray is NO_CHANGE => treat it as empty KeyValueArray.
     oldKeyValueArray = EMPTY_ARRAY as any;
   }
   let oldIndex = 0;
   let newIndex = 0;
-  let oldKey: string|null = 0 < oldKeyValueArray.length ? oldKeyValueArray[0] : null;
-  let newKey: string|null = 0 < newKeyValueArray.length ? newKeyValueArray[0] : null;
+  let oldKey: string | null = 0 < oldKeyValueArray.length ? oldKeyValueArray[0] : null;
+  let newKey: string | null = 0 < newKeyValueArray.length ? newKeyValueArray[0] : null;
   while (oldKey !== null || newKey !== null) {
     ngDevMode && assertLessThan(oldIndex, 999, 'Are we stuck in infinite loop?');
     ngDevMode && assertLessThan(newIndex, 999, 'Are we stuck in infinite loop?');
     const oldValue =
-        oldIndex < oldKeyValueArray.length ? oldKeyValueArray[oldIndex + 1] : undefined;
+      oldIndex < oldKeyValueArray.length ? oldKeyValueArray[oldIndex + 1] : undefined;
     const newValue =
-        newIndex < newKeyValueArray.length ? newKeyValueArray[newIndex + 1] : undefined;
-    let setKey: string|null = null;
+      newIndex < newKeyValueArray.length ? newKeyValueArray[newIndex + 1] : undefined;
+    let setKey: string | null = null;
     let setValue: any = undefined;
     if (oldKey === newKey) {
       // UPDATE: Keys are equal => new value is overwriting old value.
@@ -711,7 +837,7 @@ function updateStylingMap(
         setKey = newKey;
         setValue = newValue;
       }
-    } else if (newKey === null || oldKey !== null && oldKey < newKey !) {
+    } else if (newKey === null || (oldKey !== null && oldKey < newKey!)) {
       // DELETE: oldKey key is missing or we did not find the oldKey in the newValue
       // (because the keyValueArray is sorted and `newKey` is found later alphabetically).
       // `"background" < "color"` so we need to delete `"background"` because it is not found in the
@@ -753,18 +879,25 @@ function updateStylingMap(
  * @param bindingIndex Binding index of the binding.
  */
 function updateStyling(
-    tView: TView, tNode: TNode, lView: LView, renderer: Renderer3, prop: string,
-    value: string | undefined | null | boolean, isClassBased: boolean, bindingIndex: number) {
-  if (tNode.type !== TNodeType.Element) {
+  tView: TView,
+  tNode: TNode,
+  lView: LView,
+  renderer: Renderer,
+  prop: string,
+  value: string | undefined | null | boolean,
+  isClassBased: boolean,
+  bindingIndex: number,
+) {
+  if (!(tNode.type & TNodeType.AnyRNode)) {
     // It is possible to have styling on non-elements (such as ng-container).
     // This is rare, but it does happen. In such a case, just ignore the binding.
     return;
   }
   const tData = tView.data;
   const tRange = tData[bindingIndex + 1] as TStylingRange;
-  const higherPriorityValue = getTStylingRangeNextDuplicate(tRange) ?
-      findStylingValue(tData, tNode, lView, prop, getTStylingRangeNext(tRange), isClassBased) :
-      undefined;
+  const higherPriorityValue = getTStylingRangeNextDuplicate(tRange)
+    ? findStylingValue(tData, tNode, lView, prop, getTStylingRangeNext(tRange), isClassBased)
+    : undefined;
   if (!isStylingValuePresent(higherPriorityValue)) {
     // We don't have a next duplicate, or we did not find a duplicate value.
     if (!isStylingValuePresent(value)) {
@@ -794,10 +927,7 @@ function updateStyling(
  * NOTE: The styling stores two values.
  * 1. The raw value which came from the application is stored at `index + 0` location. (This value
  *    is used for dirty checking).
- * 2. The normalized value (converted to `KeyValueArray` if map and sanitized) is stored at `index +
- * 1`.
- *    The advantage of storing the sanitized value is that once the value is written we don't need
- *    to worry about sanitizing it later or keeping track of the sanitizer.
+ * 2. The normalized value is stored at `index + 1`.
  *
  * @param tData `TData` used for traversing the priority.
  * @param tNode `TNode` to use for resolving static styling. Also controls search direction.
@@ -811,8 +941,13 @@ function updateStyling(
  * @param isClassBased `true` if `class` (`false` if `style`)
  */
 function findStylingValue(
-    tData: TData, tNode: TNode | null, lView: LView, prop: string, index: number,
-    isClassBased: boolean): any {
+  tData: TData,
+  tNode: TNode | null,
+  lView: LView,
+  prop: string,
+  index: number,
+  isClassBased: boolean,
+): any {
   // `TNode` to use for resolving static styling. Also controls search direction.
   //   - `TNode` search next and quit as soon as `isStylingValuePresent(value)` is true.
   //      If no value found consult `tNode.residualStyle`/`tNode.residualClass` for default value.
@@ -837,8 +972,11 @@ function findStylingValue(
       // binding actually executes.)
       valueAtLViewIndex = isStylingMap ? EMPTY_ARRAY : undefined;
     }
-    let currentValue = isStylingMap ? keyValueArrayGet(valueAtLViewIndex, prop) :
-                                      key === prop ? valueAtLViewIndex : undefined;
+    let currentValue = isStylingMap
+      ? keyValueArrayGet(valueAtLViewIndex, prop)
+      : key === prop
+        ? valueAtLViewIndex
+        : undefined;
     if (containsStatics && !isStylingValuePresent(currentValue)) {
       currentValue = keyValueArrayGet(rawKey as KeyValueArray<any>, prop);
     }
@@ -856,7 +994,7 @@ function findStylingValue(
     // consult residual styling
     let residual = isClassBased ? tNode.residualClasses : tNode.residualStyles;
     if (residual != null /** OR residual !=== undefined */) {
-      value = keyValueArrayGet(residual !, prop);
+      value = keyValueArrayGet(residual!, prop);
     }
   }
   return value;
@@ -877,28 +1015,28 @@ function isStylingValuePresent(value: any): boolean {
 }
 
 /**
- * Sanitizes or adds suffix to the value.
+ * Normalizes and/or adds a suffix to the value.
  *
  * If value is `null`/`undefined` no suffix is added
  * @param value
- * @param suffixOrSanitizer
+ * @param suffix
  */
-function normalizeAndApplySuffixOrSanitizer(
-    value: any, suffixOrSanitizer: SanitizerFn | string | undefined | null): string|null|undefined|
-    boolean {
-  if (value == null /** || value === undefined */) {
+function normalizeSuffix(
+  value: any,
+  suffix: string | undefined | null,
+): string | null | undefined | boolean {
+  if (value == null || value === '') {
     // do nothing
-  } else if (typeof suffixOrSanitizer === 'function') {
-    // sanitize the value.
-    value = suffixOrSanitizer(value);
-  } else if (typeof suffixOrSanitizer === 'string') {
-    value = value + suffixOrSanitizer;
+    // Do not add the suffix if the value is going to be empty.
+    // As it produce invalid CSS, which the browsers will automatically omit but Domino will not.
+    // Example: `"left": "px;"` instead of `"left": ""`.
+  } else if (typeof suffix === 'string') {
+    value = unwrapSafeValue(value) + suffix;
   } else if (typeof value === 'object') {
     value = stringify(unwrapSafeValue(value));
   }
   return value;
 }
-
 
 /**
  * Tests if the `TNode` has input shadow.

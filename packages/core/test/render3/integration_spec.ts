@@ -1,664 +1,216 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {RendererType2} from '../../src/render/api';
-import {getLContext} from '../../src/render3/context_discovery';
-import {AttributeMarker, ɵɵadvance, ɵɵattribute, ɵɵdefineComponent, ɵɵdefineDirective, ɵɵhostProperty, ɵɵproperty} from '../../src/render3/index';
-import {ɵɵcontainer, ɵɵcontainerRefreshEnd, ɵɵcontainerRefreshStart, ɵɵelement, ɵɵelementEnd, ɵɵelementStart, ɵɵembeddedViewEnd, ɵɵembeddedViewStart, ɵɵprojection, ɵɵprojectionDef, ɵɵtemplate, ɵɵtext, ɵɵtextInterpolate} from '../../src/render3/instructions/all';
-import {MONKEY_PATCH_KEY_NAME} from '../../src/render3/interfaces/context';
-import {RenderFlags} from '../../src/render3/interfaces/definition';
-import {RElement, Renderer3, RendererFactory3, domRendererFactory3} from '../../src/render3/interfaces/renderer';
+import {CommonModule} from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  createComponent,
+  Directive,
+  EnvironmentInjector,
+  HostBinding,
+  inject,
+  provideZoneChangeDetection,
+  signal,
+  ViewContainerRef,
+} from '../../src/core';
+import {TestBed} from '../../testing';
+
+import {getLContext, readPatchedData} from '../../src/render3/context_discovery';
 import {CONTEXT, HEADER_OFFSET} from '../../src/render3/interfaces/view';
-import {ɵɵsanitizeUrl} from '../../src/sanitization/sanitization';
+import {SecurityContext} from '../../src/sanitization/dom_security_schema';
 import {Sanitizer} from '../../src/sanitization/sanitizer';
-import {SecurityContext} from '../../src/sanitization/security';
-
-import {NgIf} from './common_with_def';
-import {ComponentFixture, MockRendererFactory, renderToHtml} from './render_util';
-
-describe('render3 integration test', () => {
-
-  describe('render', () => {
-    describe('text bindings', () => {
-      it('should support creation-time values in text nodes', () => {
-        function Template(rf: RenderFlags, value: string) {
-          if (rf & RenderFlags.Create) {
-            ɵɵtext(0, value);
-          }
-        }
-        expect(renderToHtml(Template, 'once', 1, 1)).toEqual('once');
-        expect(renderToHtml(Template, 'twice', 1, 1)).toEqual('once');
-        expect(ngDevMode).toHaveProperties({
-          firstCreatePass: 0,
-          tNode: 2,
-          tView: 2,  // 1 for root view, 1 for template
-          rendererSetText: 1,
-        });
-      });
-    });
-  });
-
-  describe('tree', () => {
-    interface Tree {
-      beforeLabel?: string;
-      subTrees?: Tree[];
-      afterLabel?: string;
-    }
-
-    interface ParentCtx {
-      beforeTree: Tree;
-      projectedTree: Tree;
-      afterTree: Tree;
-    }
-
-    function showLabel(rf: RenderFlags, ctx: {label: string | undefined}) {
-      if (rf & RenderFlags.Create) {
-        ɵɵcontainer(0);
-      }
-      if (rf & RenderFlags.Update) {
-        ɵɵcontainerRefreshStart(0);
-        {
-          if (ctx.label != null) {
-            let rf1 = ɵɵembeddedViewStart(0, 1, 1);
-            if (rf1 & RenderFlags.Create) {
-              ɵɵtext(0);
-            }
-            if (rf1 & RenderFlags.Update) {
-              ɵɵtextInterpolate(ctx.label);
-            }
-            ɵɵembeddedViewEnd();
-          }
-        }
-        ɵɵcontainerRefreshEnd();
-      }
-    }
-
-    function showTree(rf: RenderFlags, ctx: {tree: Tree}) {
-      if (rf & RenderFlags.Create) {
-        ɵɵcontainer(0);
-        ɵɵcontainer(1);
-        ɵɵcontainer(2);
-      }
-      if (rf & RenderFlags.Update) {
-        ɵɵcontainerRefreshStart(0);
-        {
-          const rf0 = ɵɵembeddedViewStart(0, 1, 0);
-          { showLabel(rf0, {label: ctx.tree.beforeLabel}); }
-          ɵɵembeddedViewEnd();
-        }
-        ɵɵcontainerRefreshEnd();
-        ɵɵcontainerRefreshStart(1);
-        {
-          for (let subTree of ctx.tree.subTrees || []) {
-            const rf0 = ɵɵembeddedViewStart(0, 3, 0);
-            { showTree(rf0, {tree: subTree}); }
-            ɵɵembeddedViewEnd();
-          }
-        }
-        ɵɵcontainerRefreshEnd();
-        ɵɵcontainerRefreshStart(2);
-        {
-          const rf0 = ɵɵembeddedViewStart(0, 1, 0);
-          { showLabel(rf0, {label: ctx.tree.afterLabel}); }
-          ɵɵembeddedViewEnd();
-        }
-        ɵɵcontainerRefreshEnd();
-      }
-    }
-
-    class ChildComponent {
-      // TODO(issue/24571): remove '!'.
-      beforeTree !: Tree;
-      // TODO(issue/24571): remove '!'.
-      afterTree !: Tree;
-
-      static ɵfac = () => new ChildComponent;
-      static ɵcmp = ɵɵdefineComponent({
-        selectors: [['child']],
-        type: ChildComponent,
-        decls: 3,
-        vars: 0,
-        template: function ChildComponentTemplate(
-            rf: RenderFlags, ctx: {beforeTree: Tree, afterTree: Tree}) {
-          if (rf & RenderFlags.Create) {
-            ɵɵprojectionDef();
-            ɵɵcontainer(0);
-            ɵɵprojection(1);
-            ɵɵcontainer(2);
-          }
-          if (rf & RenderFlags.Update) {
-            ɵɵcontainerRefreshStart(0);
-            {
-              const rf0 = ɵɵembeddedViewStart(0, 3, 0);
-              { showTree(rf0, {tree: ctx.beforeTree}); }
-              ɵɵembeddedViewEnd();
-            }
-            ɵɵcontainerRefreshEnd();
-            ɵɵcontainerRefreshStart(2);
-            {
-              const rf0 = ɵɵembeddedViewStart(0, 3, 0);
-              { showTree(rf0, {tree: ctx.afterTree}); }
-              ɵɵembeddedViewEnd();
-            }
-            ɵɵcontainerRefreshEnd();
-          }
-        },
-        inputs: {beforeTree: 'beforeTree', afterTree: 'afterTree'}
-      });
-    }
-
-    function parentTemplate(rf: RenderFlags, ctx: ParentCtx) {
-      if (rf & RenderFlags.Create) {
-        ɵɵelementStart(0, 'child');
-        { ɵɵcontainer(1); }
-        ɵɵelementEnd();
-      }
-      if (rf & RenderFlags.Update) {
-        ɵɵproperty('beforeTree', ctx.beforeTree);
-        ɵɵproperty('afterTree', ctx.afterTree);
-        ɵɵcontainerRefreshStart(1);
-        {
-          const rf0 = ɵɵembeddedViewStart(0, 3, 0);
-          { showTree(rf0, {tree: ctx.projectedTree}); }
-          ɵɵembeddedViewEnd();
-        }
-        ɵɵcontainerRefreshEnd();
-      }
-    }
-
-    it('should work with a tree', () => {
-
-      const ctx: ParentCtx = {
-        beforeTree: {subTrees: [{beforeLabel: 'a'}]},
-        projectedTree: {beforeLabel: 'p'},
-        afterTree: {afterLabel: 'z'}
-      };
-      const defs = [ChildComponent];
-      expect(renderToHtml(parentTemplate, ctx, 2, 2, defs)).toEqual('<child>apz</child>');
-      ctx.projectedTree = {subTrees: [{}, {}, {subTrees: [{}, {}]}, {}]};
-      ctx.beforeTree.subTrees !.push({afterLabel: 'b'});
-      expect(renderToHtml(parentTemplate, ctx, 2, 2, defs)).toEqual('<child>abz</child>');
-      ctx.projectedTree.subTrees ![1].afterLabel = 'h';
-      expect(renderToHtml(parentTemplate, ctx, 2, 2, defs)).toEqual('<child>abhz</child>');
-      ctx.beforeTree.subTrees !.push({beforeLabel: 'c'});
-      expect(renderToHtml(parentTemplate, ctx, 2, 2, defs)).toEqual('<child>abchz</child>');
-
-      // To check the context easily:
-      // console.log(JSON.stringify(ctx));
-    });
-
-  });
-
-});
-
-describe('component styles', () => {
-  it('should pass in the component styles directly into the underlying renderer', () => {
-    class StyledComp {
-      static ɵfac = () => new StyledComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: StyledComp,
-        styles: ['div { color: red; }'],
-        decls: 1,
-        vars: 0,
-        encapsulation: 100,
-        selectors: [['foo']],
-        template: (rf: RenderFlags, ctx: StyledComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelement(0, 'div');
-          }
-        }
-      });
-    }
-    const rendererFactory = new ProxyRenderer3Factory();
-    new ComponentFixture(StyledComp, {rendererFactory});
-    expect(rendererFactory.lastCapturedType !.styles).toEqual(['div { color: red; }']);
-    expect(rendererFactory.lastCapturedType !.encapsulation).toEqual(100);
-  });
-});
-
-describe('component animations', () => {
-  it('should pass in the component styles directly into the underlying renderer', () => {
-    const animA = {name: 'a'};
-    const animB = {name: 'b'};
-
-    class AnimComp {
-      static ɵfac = () => new AnimComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: AnimComp,
-        decls: 0,
-        vars: 0,
-        data: {
-          animation: [
-            animA,
-            animB,
-          ],
-        },
-        selectors: [['foo']],
-        template: (rf: RenderFlags, ctx: AnimComp) => {}
-      });
-    }
-    const rendererFactory = new ProxyRenderer3Factory();
-    new ComponentFixture(AnimComp, {rendererFactory});
-
-    const capturedAnimations = rendererFactory.lastCapturedType !.data !['animation'];
-    expect(Array.isArray(capturedAnimations)).toBeTruthy();
-    expect(capturedAnimations.length).toEqual(2);
-    expect(capturedAnimations).toContain(animA);
-    expect(capturedAnimations).toContain(animB);
-  });
-
-  it('should include animations in the renderType data array even if the array is empty', () => {
-    class AnimComp {
-      static ɵfac = () => new AnimComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: AnimComp,
-        decls: 0,
-        vars: 0,
-        data: {
-          animation: [],
-        },
-        selectors: [['foo']],
-        template: (rf: RenderFlags, ctx: AnimComp) => {}
-      });
-    }
-    const rendererFactory = new ProxyRenderer3Factory();
-    new ComponentFixture(AnimComp, {rendererFactory});
-    const data = rendererFactory.lastCapturedType !.data;
-    expect(data.animation).toEqual([]);
-  });
-
-  it('should allow [@trigger] bindings to be picked up by the underlying renderer', () => {
-    class AnimComp {
-      static ɵfac = () => new AnimComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: AnimComp,
-        decls: 1,
-        vars: 1,
-        selectors: [['foo']],
-        consts: [[AttributeMarker.Bindings, '@fooAnimation']],
-        template: (rf: RenderFlags, ctx: AnimComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelement(0, 'div', 0);
-          }
-          if (rf & RenderFlags.Update) {
-            ɵɵattribute('@fooAnimation', ctx.animationValue);
-          }
-        }
-      });
-
-      animationValue = '123';
-    }
-
-    const rendererFactory = new MockRendererFactory(['setAttribute']);
-    const fixture = new ComponentFixture(AnimComp, {rendererFactory});
-
-    const renderer = rendererFactory.lastRenderer !;
-    fixture.component.animationValue = '456';
-    fixture.update();
-
-    const spy = renderer.spies['setAttribute'];
-    const [elm, attr, value] = spy.calls.mostRecent().args;
-
-    expect(attr).toEqual('@fooAnimation');
-    expect(value).toEqual('456');
-  });
-
-  it('should allow creation-level [@trigger] properties to be picked up by the underlying renderer',
-     () => {
-       class AnimComp {
-         static ɵfac = () => new AnimComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: AnimComp,
-           decls: 1,
-           vars: 1,
-           selectors: [['foo']],
-           consts: [['@fooAnimation', '']],
-           template: (rf: RenderFlags, ctx: AnimComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelement(0, 'div', 0);
-             }
-           }
-         });
-       }
-
-       const rendererFactory = new MockRendererFactory(['setProperty']);
-       const fixture = new ComponentFixture(AnimComp, {rendererFactory});
-
-       const renderer = rendererFactory.lastRenderer !;
-       fixture.update();
-
-       const spy = renderer.spies['setProperty'];
-       const [elm, attr, value] = spy.calls.mostRecent().args;
-       expect(attr).toEqual('@fooAnimation');
-     });
-
-  // TODO(benlesh): this test does not seem to be testing anything we could actually generate with
-  // these instructions. ɵɵbind should be present in the ɵɵelementProperty call in the hostBindings,
-  // however adding that causes an error because the slot has not been allocated. There is a
-  // directive called `comp-with-anim`, that seems to want to be a component, but is defined as a
-  // directive that is looking for a property `@fooAnim` to update.
-
-  //   it('should allow host binding animations to be picked up and rendered', () => {
-  //     class ChildCompWithAnim {
-  //       static ɵfac = () => new ChildCompWithAnim();
-  //       static ɵdir = ɵɵdefineDirective({
-  //         type: ChildCompWithAnim,
-  //         selectors: [['child-comp-with-anim']],
-  //         hostBindings: function(rf: RenderFlags, ctx: any, elementIndex: number): void {
-  //           if (rf & RenderFlags.Update) {
-  //             ɵɵelementProperty(0, '@fooAnim', ctx.exp);
-  //           }
-  //         },
-  //       });
-
-  //       exp = 'go';
-  //     }
-
-  //     class ParentComp {
-  //       static ɵfac = () => new ParentComp();
-  //       static ɵcmp = ɵɵdefineComponent({
-  //         type: ParentComp,
-  //         decls: 1,
-  //         vars: 1,
-  //         selectors: [['foo']],
-  //         template: (rf: RenderFlags, ctx: ParentComp) => {
-  //           if (rf & RenderFlags.Create) {
-  //             ɵɵelement(0, 'child-comp-with-anim');
-  //           }
-  //         },
-  //         directives: [ChildCompWithAnim]
-  //       });
-  //     }
-
-  //     const rendererFactory = new MockRendererFactory(['setProperty']);
-  //     const fixture = new ComponentFixture(ParentComp, {rendererFactory});
-
-  //     const renderer = rendererFactory.lastRenderer !;
-  //     fixture.update();
-
-  //     const spy = renderer.spies['setProperty'];
-  //     const [elm, attr, value] = spy.calls.mostRecent().args;
-  //     expect(attr).toEqual('@fooAnim');
-  //   });
-});
 
 describe('element discovery', () => {
   it('should only monkey-patch immediate child nodes in a component', () => {
-    class StructuredComp {
-      static ɵfac = () => new StructuredComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: StructuredComp,
-        selectors: [['structured-comp']],
-        decls: 2,
-        vars: 0,
-        template: (rf: RenderFlags, ctx: StructuredComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelementStart(0, 'div');
-            ɵɵelementStart(1, 'p');
-            ɵɵelementEnd();
-            ɵɵelementEnd();
-          }
-          if (rf & RenderFlags.Update) {
-          }
-        }
-      });
-    }
+    @Component({
+      template: '<div><p></p></div>',
+    })
+    class StructuredComp {}
 
-    const fixture = new ComponentFixture(StructuredComp);
-    fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-    const host = fixture.hostElement;
+    const host = fixture.nativeElement;
     const parent = host.querySelector('div') as any;
     const child = host.querySelector('p') as any;
 
-    expect(parent[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-    expect(child[MONKEY_PATCH_KEY_NAME]).toBeFalsy();
+    expect(readPatchedData(parent)).toBeTruthy();
+    expect(readPatchedData(child)).toBeFalsy();
   });
 
   it('should only monkey-patch immediate child nodes in a sub component', () => {
-    class ChildComp {
-      static ɵfac = () => new ChildComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: ChildComp,
-        selectors: [['child-comp']],
-        decls: 3,
-        vars: 0,
-        template: (rf: RenderFlags, ctx: ChildComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelement(0, 'div');
-            ɵɵelement(1, 'div');
-            ɵɵelement(2, 'div');
-          }
-        }
-      });
-    }
+    @Component({
+      selector: 'child-comp',
+      template: `
+        <div></div>
+        <div></div>
+        <div></div>
+      `,
+    })
+    class ChildComp {}
 
-    class ParentComp {
-      static ɵfac = () => new ParentComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: ParentComp,
-        selectors: [['parent-comp']],
-        directives: [ChildComp],
-        decls: 2,
-        vars: 0,
-        template: (rf: RenderFlags, ctx: ParentComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelementStart(0, 'section');
-            ɵɵelementStart(1, 'child-comp');
-            ɵɵelementEnd();
-            ɵɵelementEnd();
-          }
-        }
-      });
-    }
+    @Component({
+      imports: [ChildComp],
+      template: `
+        <section>
+          <child-comp></child-comp>
+        </section>
+      `,
+    })
+    class ParentComp {}
 
-    const fixture = new ComponentFixture(ParentComp);
-    fixture.update();
+    const fixture = TestBed.createComponent(ParentComp);
+    fixture.detectChanges();
 
-    const host = fixture.hostElement;
+    const host = fixture.nativeElement;
     const child = host.querySelector('child-comp') as any;
-    expect(child[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    expect(readPatchedData(child)).toBeTruthy();
 
     const [kid1, kid2, kid3] = Array.from(host.querySelectorAll('child-comp > *'));
-    expect(kid1[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-    expect(kid2[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-    expect(kid3[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    expect(readPatchedData(kid1)).toBeTruthy();
+    expect(readPatchedData(kid2)).toBeTruthy();
+    expect(readPatchedData(kid3)).toBeTruthy();
   });
 
   it('should only monkey-patch immediate child nodes in an embedded template container', () => {
-    class StructuredComp {
-      static ɵfac = () => new StructuredComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: StructuredComp,
-        selectors: [['structured-comp']],
-        directives: [NgIf],
-        decls: 2,
-        vars: 1,
-        consts: [['ngIf', '']],
-        template: (rf: RenderFlags, ctx: StructuredComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelementStart(0, 'section');
-            ɵɵtemplate(1, (rf, ctx) => {
-              if (rf & RenderFlags.Create) {
-                ɵɵelementStart(0, 'div');
-                ɵɵelement(1, 'p');
-                ɵɵelementEnd();
-                ɵɵelement(2, 'div');
-              }
-            }, 3, 0, 'ng-template', 0);
-            ɵɵelementEnd();
-          }
-          if (rf & RenderFlags.Update) {
-            ɵɵadvance(1);
-            ɵɵproperty('ngIf', true);
-          }
-        }
-      });
-    }
+    @Component({
+      selector: 'structured-comp',
+      imports: [CommonModule],
+      template: `
+        <section>
+          <ng-container *ngIf="true">
+            <div><p></p></div>
+            <div></div>
+          </ng-container>
+        </section>
+      `,
+    })
+    class StructuredComp {}
 
-    const fixture = new ComponentFixture(StructuredComp);
-    fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-    const host = fixture.hostElement;
-    const [section, div1, p, div2] = Array.from(host.querySelectorAll('section, div, p'));
+    const host = fixture.nativeElement;
+    const [section, div1, p, div2] = Array.from<HTMLElement>(
+      host.querySelectorAll('section, div, p'),
+    );
 
     expect(section.nodeName.toLowerCase()).toBe('section');
-    expect(section[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    expect(readPatchedData(section)).toBeTruthy();
 
     expect(div1.nodeName.toLowerCase()).toBe('div');
-    expect(div1[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    expect(readPatchedData(div1)).toBeTruthy();
 
     expect(p.nodeName.toLowerCase()).toBe('p');
-    expect(p[MONKEY_PATCH_KEY_NAME]).toBeFalsy();
+    expect(readPatchedData(p)).toBeFalsy();
 
     expect(div2.nodeName.toLowerCase()).toBe('div');
-    expect(div2[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    expect(readPatchedData(div2)).toBeTruthy();
   });
 
   it('should return a context object from a given dom node', () => {
-    class StructuredComp {
-      static ɵfac = () => new StructuredComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: StructuredComp,
-        selectors: [['structured-comp']],
-        directives: [NgIf],
-        decls: 2,
-        vars: 0,
-        template: (rf: RenderFlags, ctx: StructuredComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelement(0, 'section');
-            ɵɵelement(1, 'div');
-          }
-        }
-      });
-    }
+    @Component({
+      template: `
+        <section></section>
+        <div></div>
+      `,
+    })
+    class StructuredComp {}
 
-    const fixture = new ComponentFixture(StructuredComp);
-    fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-    const section = fixture.hostElement.querySelector('section') !;
-    const sectionContext = getLContext(section) !;
-    const sectionLView = sectionContext.lView !;
+    const section = fixture.nativeElement.querySelector('section')!;
+    const sectionContext = getLContext(section)!;
     expect(sectionContext.nodeIndex).toEqual(HEADER_OFFSET);
-    expect(sectionLView.length).toBeGreaterThan(HEADER_OFFSET);
+    expect(sectionContext.lView!.length).toBeGreaterThan(HEADER_OFFSET);
     expect(sectionContext.native).toBe(section);
 
-    const div = fixture.hostElement.querySelector('div') !;
-    const divContext = getLContext(div) !;
-    const divLView = divContext.lView !;
+    const div = fixture.nativeElement.querySelector('div')!;
+    const divContext = getLContext(div)!;
     expect(divContext.nodeIndex).toEqual(HEADER_OFFSET + 1);
-    expect(divLView.length).toBeGreaterThan(HEADER_OFFSET);
+    expect(divContext.lView!.length).toBeGreaterThan(HEADER_OFFSET);
     expect(divContext.native).toBe(div);
 
-    expect(divLView).toBe(sectionLView);
+    expect(divContext.lView).toBe(sectionContext.lView);
   });
 
-  it('should cache the element context on a element was pre-emptively monkey-patched', () => {
-    class StructuredComp {
-      static ɵfac = () => new StructuredComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: StructuredComp,
-        selectors: [['structured-comp']],
-        decls: 1,
-        vars: 0,
-        template: (rf: RenderFlags, ctx: StructuredComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelement(0, 'section');
-          }
-        }
-      });
-    }
+  it('should cache the element context on a element was preemptively monkey-patched', () => {
+    @Component({
+      template: ` <section></section> `,
+    })
+    class StructuredComp {}
 
-    const fixture = new ComponentFixture(StructuredComp);
-    fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-    const section = fixture.hostElement.querySelector('section') !as any;
-    const result1 = section[MONKEY_PATCH_KEY_NAME];
+    const section = fixture.nativeElement.querySelector('section')! as any;
+    const result1 = readPatchedData(section);
     expect(Array.isArray(result1)).toBeTruthy();
 
-    const context = getLContext(section) !;
-    const result2 = section[MONKEY_PATCH_KEY_NAME];
+    const context = getLContext(section)!;
+    const result2 = readPatchedData(section) as any;
     expect(Array.isArray(result2)).toBeFalsy();
 
     expect(result2).toBe(context);
     expect(result2.lView).toBe(result1);
   });
 
-  it('should cache the element context on an intermediate element that isn\'t pre-emptively monkey-patched',
-     () => {
-       class StructuredComp {
-         static ɵfac = () => new StructuredComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: StructuredComp,
-           selectors: [['structured-comp']],
-           decls: 2,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: StructuredComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelementStart(0, 'section');
-               ɵɵelement(1, 'p');
-               ɵɵelementEnd();
-             }
-           }
-         });
-       }
+  it("should cache the element context on an intermediate element that isn't preemptively monkey-patched", () => {
+    @Component({
+      template: `
+        <section>
+          <p></p>
+        </section>
+      `,
+    })
+    class StructuredComp {}
 
-       const fixture = new ComponentFixture(StructuredComp);
-       fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-       const section = fixture.hostElement.querySelector('section') !as any;
-       expect(section[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    const section = fixture.nativeElement.querySelector('section')! as any;
+    expect(readPatchedData(section)).toBeTruthy();
 
-       const p = fixture.hostElement.querySelector('p') !as any;
-       expect(p[MONKEY_PATCH_KEY_NAME]).toBeFalsy();
+    const p = fixture.nativeElement.querySelector('p')! as any;
+    expect(readPatchedData(p)).toBeFalsy();
 
-       const pContext = getLContext(p) !;
-       expect(pContext.native).toBe(p);
-       expect(p[MONKEY_PATCH_KEY_NAME]).toBe(pContext);
-     });
+    const pContext = getLContext(p)!;
+    expect(pContext.native).toBe(p);
+    expect(readPatchedData(p)).toBe(pContext);
+  });
 
-  it('should be able to pull in element context data even if the element is decorated using styling',
-     () => {
-       class StructuredComp {
-         static ɵfac = () => new StructuredComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: StructuredComp,
-           selectors: [['structured-comp']],
-           decls: 1,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: StructuredComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelement(0, 'section');
-             }
-           }
-         });
-       }
+  it('should be able to pull in element context data even if the element is decorated using styling', () => {
+    @Component({
+      template: ` <section></section> `,
+    })
+    class StructuredComp {}
 
-       const fixture = new ComponentFixture(StructuredComp);
-       fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-       const section = fixture.hostElement.querySelector('section') !as any;
-       const result1 = section[MONKEY_PATCH_KEY_NAME];
-       expect(Array.isArray(result1)).toBeTruthy();
+    const section = fixture.nativeElement.querySelector('section')! as any;
+    const result1 = readPatchedData(section) as any;
+    expect(Array.isArray(result1)).toBeTruthy();
 
-       const elementResult = result1[HEADER_OFFSET];  // first element
-       expect(elementResult).toBe(section);
+    const elementResult = result1[HEADER_OFFSET]; // first element
+    expect(elementResult).toBe(section);
 
-       const context = getLContext(section) !;
-       const result2 = section[MONKEY_PATCH_KEY_NAME];
-       expect(Array.isArray(result2)).toBeFalsy();
+    const context = getLContext(section)!;
+    const result2 = readPatchedData(section);
+    expect(Array.isArray(result2)).toBeFalsy();
 
-       expect(context.native).toBe(section);
-     });
+    expect(context.native).toBe(section);
+  });
 
-  it('should monkey-patch immediate child nodes in a content-projected region with a reference to the parent component',
-     () => {
-       /*
+  it('should monkey-patch immediate child nodes in a content-projected region with a reference to the parent component', () => {
+    /*
          <!-- DOM view -->
          <section>
            <projection-comp>
@@ -672,497 +224,679 @@ describe('element discovery', () => {
            </projection-comp>
          </section>
        */
-       class ProjectorComp {
-         static ɵfac = () => new ProjectorComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: ProjectorComp,
-           selectors: [['projector-comp']],
-           decls: 4,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: ProjectorComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵprojectionDef();
-               ɵɵtext(0, 'welcome');
-               ɵɵelementStart(1, 'header');
-               ɵɵelementStart(2, 'h1');
-               ɵɵprojection(3);
-               ɵɵelementEnd();
-               ɵɵelementEnd();
-             }
-             if (rf & RenderFlags.Update) {
-             }
-           }
-         });
-       }
+    @Component({
+      selector: 'projector-comp',
+      template: `
+        welcome
+        <header>
+          <h1>
+            <ng-content></ng-content>
+          </h1>
+        </header>
+      `,
+    })
+    class ProjectorComp {}
 
-       class ParentComp {
-         static ɵfac = () => new ParentComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: ParentComp,
-           selectors: [['parent-comp']],
-           directives: [ProjectorComp],
-           decls: 5,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: ParentComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelementStart(0, 'section');
-               ɵɵelementStart(1, 'projector-comp');
-               ɵɵelementStart(2, 'p');
-               ɵɵtext(3, 'this content is projected');
-               ɵɵelementEnd();
-               ɵɵtext(4, 'this content is projected also');
-               ɵɵelementEnd();
-               ɵɵelementEnd();
-             }
-           }
-         });
-       }
+    @Component({
+      imports: [ProjectorComp],
+      template: `
+        <section>
+          <projector-comp>
+            <p>this content is projected</p>
+            this content is projected also
+          </projector-comp>
+        </section>
+      `,
+    })
+    class ParentComp {}
 
-       const fixture = new ComponentFixture(ParentComp);
-       fixture.update();
+    const fixture = TestBed.createComponent(ParentComp);
+    fixture.detectChanges();
 
-       const host = fixture.hostElement;
-       const textNode = host.firstChild as any;
-       const section = host.querySelector('section') !as any;
-       const projectorComp = host.querySelector('projector-comp') !as any;
-       const header = host.querySelector('header') !as any;
-       const h1 = host.querySelector('h1') !as any;
-       const p = host.querySelector('p') !as any;
-       const pText = p.firstChild as any;
-       const projectedTextNode = p.nextSibling;
+    const host = fixture.nativeElement;
+    const textNode = host.firstChild as any;
+    const section = host.querySelector('section')! as any;
+    const projectorComp = host.querySelector('projector-comp')! as any;
+    const header = host.querySelector('header')! as any;
+    const h1 = host.querySelector('h1')! as any;
+    const p = host.querySelector('p')! as any;
+    const pText = p.firstChild as any;
+    const projectedTextNode = p.nextSibling;
 
-       expect(projectorComp.children).toContain(header);
-       expect(h1.children).toContain(p);
+    expect(projectorComp.children).toContain(header);
+    expect(h1.children).toContain(p);
 
-       expect(textNode[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-       expect(section[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-       expect(projectorComp[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-       expect(header[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-       expect(h1[MONKEY_PATCH_KEY_NAME]).toBeFalsy();
-       expect(p[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
-       expect(pText[MONKEY_PATCH_KEY_NAME]).toBeFalsy();
-       expect(projectedTextNode[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    expect(readPatchedData(textNode)).toBeTruthy();
+    expect(readPatchedData(section)).toBeTruthy();
+    expect(readPatchedData(projectorComp)).toBeTruthy();
+    expect(readPatchedData(header)).toBeTruthy();
+    expect(readPatchedData(h1)).toBeFalsy();
+    expect(readPatchedData(p)).toBeTruthy();
+    expect(readPatchedData(pText)).toBeFalsy();
+    expect(readPatchedData(projectedTextNode)).toBeTruthy();
 
-       const parentContext = getLContext(section) !;
-       const shadowContext = getLContext(header) !;
-       const projectedContext = getLContext(p) !;
+    const parentContext = getLContext(section)!;
+    const shadowContext = getLContext(header)!;
+    const projectedContext = getLContext(p)!;
 
-       const parentComponentData = parentContext.lView;
-       const shadowComponentData = shadowContext.lView;
-       const projectedComponentData = projectedContext.lView;
+    const parentComponentData = parentContext.lView;
+    const shadowComponentData = shadowContext.lView;
+    const projectedComponentData = projectedContext.lView;
 
-       expect(projectedComponentData).toBe(parentComponentData);
-       expect(shadowComponentData).not.toBe(parentComponentData);
-     });
+    expect(projectedComponentData).toBe(parentComponentData);
+    expect(shadowComponentData).not.toBe(parentComponentData);
+  });
 
-  it('should return `null` when an element context is retrieved that isn\'t situated in Angular',
-     () => {
-       const elm1 = document.createElement('div');
-       const context1 = getLContext(elm1);
-       expect(context1).toBeFalsy();
+  it("should return `null` when an element context is retrieved that isn't situated in Angular", () => {
+    const elm1 = document.createElement('div');
+    const context1 = getLContext(elm1);
+    expect(context1).toBeFalsy();
 
-       const elm2 = document.createElement('div');
-       document.body.appendChild(elm2);
-       const context2 = getLContext(elm2);
-       expect(context2).toBeFalsy();
-     });
+    const elm2 = document.createElement('div');
+    document.body.appendChild(elm2);
+    const context2 = getLContext(elm2);
+    expect(context2).toBeFalsy();
+  });
 
-  it('should return `null` when an element context is retrieved that is a DOM node that was not created by Angular',
-     () => {
-       class StructuredComp {
-         static ɵfac = () => new StructuredComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: StructuredComp,
-           selectors: [['structured-comp']],
-           decls: 1,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: StructuredComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelement(0, 'section');
-             }
-           }
-         });
-       }
+  it('should return `null` when an element context is retrieved that is a DOM node that was not created by Angular', () => {
+    @Component({
+      template: ` <section></section> `,
+    })
+    class StructuredComp {}
 
-       const fixture = new ComponentFixture(StructuredComp);
-       fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-       const section = fixture.hostElement.querySelector('section') !as any;
-       const manuallyCreatedElement = document.createElement('div');
-       section.appendChild(manuallyCreatedElement);
+    const section = fixture.nativeElement.querySelector('section')! as any;
+    const manuallyCreatedElement = document.createElement('div');
+    section.appendChild(manuallyCreatedElement);
 
-       const context = getLContext(manuallyCreatedElement);
-       expect(context).toBeFalsy();
-     });
+    const context = getLContext(manuallyCreatedElement);
+    expect(context).toBeFalsy();
+  });
 
   it('should by default monkey-patch the bootstrap component with context details', () => {
-    class StructuredComp {
-      static ɵfac = () => new StructuredComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: StructuredComp,
-        selectors: [['structured-comp']],
-        decls: 0,
-        vars: 0,
-        template: (rf: RenderFlags, ctx: StructuredComp) => {}
-      });
-    }
+    @Component({
+      template: ``,
+    })
+    class StructuredComp {}
 
-    const fixture = new ComponentFixture(StructuredComp);
-    fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-    const hostElm = fixture.hostElement;
-    const component = fixture.component;
+    const hostElm = fixture.nativeElement;
+    const component = fixture.componentInstance;
 
-    const componentLView = (component as any)[MONKEY_PATCH_KEY_NAME];
+    const componentLView = readPatchedData(component);
     expect(Array.isArray(componentLView)).toBeTruthy();
 
-    const hostLView = (hostElm as any)[MONKEY_PATCH_KEY_NAME];
+    const hostLView = readPatchedData(hostElm) as any;
     expect(hostLView).toBe(componentLView);
 
-    const context1 = getLContext(hostElm) !;
+    const context1 = getLContext(hostElm)!;
     expect(context1.lView).toBe(hostLView);
     expect(context1.native).toEqual(hostElm);
 
-    const context2 = getLContext(component) !;
+    const context2 = getLContext(component)!;
     expect(context2).toBe(context1);
     expect(context2.lView).toBe(hostLView);
     expect(context2.native).toEqual(hostElm);
   });
 
-  it('should by default monkey-patch the directives with LView so that they can be examined',
-     () => {
-       let myDir1Instance: MyDir1|null = null;
-       let myDir2Instance: MyDir2|null = null;
-       let myDir3Instance: MyDir2|null = null;
+  it('should by default monkey-patch the directives with LView so that they can be examined', () => {
+    let myDir1Instance: MyDir1 | null = null;
+    let myDir2Instance: MyDir2 | null = null;
+    let myDir3Instance: MyDir2 | null = null;
 
-       class MyDir1 {
-         static ɵfac = () => myDir1Instance = new MyDir1();
-         static ɵdir = ɵɵdefineDirective({type: MyDir1, selectors: [['', 'my-dir-1', '']]});
-       }
+    @Directive({
+      selector: '[my-dir-1]',
+    })
+    class MyDir1 {
+      constructor() {
+        myDir1Instance = this;
+      }
+    }
 
-       class MyDir2 {
-         static ɵfac = () => myDir2Instance = new MyDir2();
-         static ɵdir = ɵɵdefineDirective({type: MyDir2, selectors: [['', 'my-dir-2', '']]});
-       }
+    @Directive({
+      selector: '[my-dir-2]',
+    })
+    class MyDir2 {
+      constructor() {
+        myDir2Instance = this;
+      }
+    }
 
-       class MyDir3 {
-         static ɵfac = () => myDir3Instance = new MyDir2();
-         static ɵdir = ɵɵdefineDirective({type: MyDir3, selectors: [['', 'my-dir-3', '']]});
-       }
+    @Directive({
+      selector: '[my-dir-3]',
+    })
+    class MyDir3 {
+      constructor() {
+        myDir3Instance = this;
+      }
+    }
 
-       class StructuredComp {
-         static ɵfac = () => new StructuredComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: StructuredComp,
-           selectors: [['structured-comp']],
-           directives: [MyDir1, MyDir2, MyDir3],
-           decls: 2,
-           vars: 0,
-           consts: [['my-dir-1', '', 'my-dir-2', ''], ['my-dir-3']],
-           template: (rf: RenderFlags, ctx: StructuredComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelement(0, 'div', 0);
-               ɵɵelement(1, 'div', 1);
-             }
-           }
-         });
-       }
+    @Component({
+      imports: [MyDir1, MyDir2, MyDir3],
+      template: `
+        <div my-dir-1 my-dir-2></div>
+        <div my-dir-3></div>
+      `,
+    })
+    class StructuredComp {}
 
-       const fixture = new ComponentFixture(StructuredComp);
-       fixture.update();
+    const fixture = TestBed.createComponent(StructuredComp);
+    fixture.detectChanges();
 
-       const hostElm = fixture.hostElement;
-       const div1 = hostElm.querySelector('div:first-child') !as any;
-       const div2 = hostElm.querySelector('div:last-child') !as any;
-       const context = getLContext(hostElm) !;
-       const componentView = context.lView[context.nodeIndex];
+    const hostElm = fixture.nativeElement;
+    const div1 = hostElm.querySelector('div:first-child')! as any;
+    const div2 = hostElm.querySelector('div:last-child')! as any;
+    const context = getLContext(hostElm)!;
+    const componentView = context.lView![context.nodeIndex];
 
-       expect(componentView).toContain(myDir1Instance);
-       expect(componentView).toContain(myDir2Instance);
-       expect(componentView).toContain(myDir3Instance);
+    expect(componentView).toContain(myDir1Instance);
+    expect(componentView).toContain(myDir2Instance);
+    expect(componentView).toContain(myDir3Instance);
 
-       expect(Array.isArray((myDir1Instance as any)[MONKEY_PATCH_KEY_NAME])).toBeTruthy();
-       expect(Array.isArray((myDir2Instance as any)[MONKEY_PATCH_KEY_NAME])).toBeTruthy();
-       expect(Array.isArray((myDir3Instance as any)[MONKEY_PATCH_KEY_NAME])).toBeTruthy();
+    expect(Array.isArray(readPatchedData(myDir1Instance))).toBeTruthy();
+    expect(Array.isArray(readPatchedData(myDir2Instance))).toBeTruthy();
+    expect(Array.isArray(readPatchedData(myDir3Instance))).toBeTruthy();
 
-       const d1Context = getLContext(myDir1Instance) !;
-       const d2Context = getLContext(myDir2Instance) !;
-       const d3Context = getLContext(myDir3Instance) !;
+    const d1Context = getLContext(myDir1Instance)!;
+    const d2Context = getLContext(myDir2Instance)!;
+    const d3Context = getLContext(myDir3Instance)!;
 
-       expect(d1Context.lView).toEqual(componentView);
-       expect(d2Context.lView).toEqual(componentView);
-       expect(d3Context.lView).toEqual(componentView);
+    expect(d1Context.lView).toEqual(componentView);
+    expect(d2Context.lView).toEqual(componentView);
+    expect(d3Context.lView).toEqual(componentView);
 
-       expect((myDir1Instance as any)[MONKEY_PATCH_KEY_NAME]).toBe(d1Context);
-       expect((myDir2Instance as any)[MONKEY_PATCH_KEY_NAME]).toBe(d2Context);
-       expect((myDir3Instance as any)[MONKEY_PATCH_KEY_NAME]).toBe(d3Context);
+    expect(readPatchedData(myDir1Instance)).toBe(d1Context);
+    expect(readPatchedData(myDir2Instance)).toBe(d2Context);
+    expect(readPatchedData(myDir3Instance)).toBe(d3Context);
 
-       expect(d1Context.nodeIndex).toEqual(HEADER_OFFSET);
-       expect(d1Context.native).toBe(div1);
-       expect(d1Context.directives as any[]).toEqual([myDir1Instance, myDir2Instance]);
+    expect(d1Context.nodeIndex).toEqual(HEADER_OFFSET);
+    expect(d1Context.native).toBe(div1);
+    expect(d1Context.directives as any[]).toEqual([myDir1Instance, myDir2Instance]);
 
-       expect(d2Context.nodeIndex).toEqual(HEADER_OFFSET);
-       expect(d2Context.native).toBe(div1);
-       expect(d2Context.directives as any[]).toEqual([myDir1Instance, myDir2Instance]);
+    expect(d2Context.nodeIndex).toEqual(HEADER_OFFSET);
+    expect(d2Context.native).toBe(div1);
+    expect(d2Context.directives as any[]).toEqual([myDir1Instance, myDir2Instance]);
 
-       expect(d3Context.nodeIndex).toEqual(HEADER_OFFSET + 1);
-       expect(d3Context.native).toBe(div2);
-       expect(d3Context.directives as any[]).toEqual([myDir3Instance]);
-     });
+    expect(d3Context.nodeIndex).toEqual(HEADER_OFFSET + 1);
+    expect(d3Context.native).toBe(div2);
+    expect(d3Context.directives as any[]).toEqual([myDir3Instance]);
+  });
 
-  it('should monkey-patch the exact same context instance of the DOM node, component and any directives on the same element',
-     () => {
-       let myDir1Instance: MyDir1|null = null;
-       let myDir2Instance: MyDir2|null = null;
-       let childComponentInstance: ChildComp|null = null;
+  it('should monkey-patch the exact same context instance of the DOM node, component and any directives on the same element', () => {
+    let myDir1Instance: MyDir1 | null = null;
+    let myDir2Instance: MyDir2 | null = null;
+    let childComponentInstance: ChildComp | null = null;
 
-       class MyDir1 {
-         static ɵfac = () => myDir1Instance = new MyDir1();
-         static ɵdir = ɵɵdefineDirective({type: MyDir1, selectors: [['', 'my-dir-1', '']]});
-       }
+    @Directive({
+      selector: '[my-dir-1]',
+    })
+    class MyDir1 {
+      constructor() {
+        myDir1Instance = this;
+      }
+    }
 
-       class MyDir2 {
-         static ɵfac = () => myDir2Instance = new MyDir2();
-         static ɵdir = ɵɵdefineDirective({type: MyDir2, selectors: [['', 'my-dir-2', '']]});
-       }
+    @Directive({
+      selector: '[my-dir-2]',
+    })
+    class MyDir2 {
+      constructor() {
+        myDir2Instance = this;
+      }
+    }
 
-       class ChildComp {
-         static ɵfac = () => childComponentInstance = new ChildComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: ChildComp,
-           selectors: [['child-comp']],
-           decls: 1,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: ChildComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelement(0, 'div');
-             }
-           }
-         });
-       }
+    @Component({
+      selector: 'child-comp',
+      template: ` <div></div> `,
+    })
+    class ChildComp {
+      constructor() {
+        childComponentInstance = this;
+      }
+    }
 
-       class ParentComp {
-         static ɵfac = () => new ParentComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: ParentComp,
-           selectors: [['parent-comp']],
-           directives: [ChildComp, MyDir1, MyDir2],
-           decls: 1,
-           vars: 0,
-           consts: [['my-dir-1', '', 'my-dir-2', '']],
-           template: (rf: RenderFlags, ctx: ParentComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelement(0, 'child-comp', 0);
-             }
-           }
-         });
-       }
+    @Component({
+      imports: [ChildComp, MyDir1, MyDir2],
+      template: ` <child-comp my-dir-1 my-dir-2></child-comp> `,
+    })
+    class ParentComp {}
 
-       const fixture = new ComponentFixture(ParentComp);
-       fixture.update();
+    const fixture = TestBed.createComponent(ParentComp);
+    fixture.detectChanges();
 
-       const childCompHostElm = fixture.hostElement.querySelector('child-comp') !as any;
+    const childCompHostElm = fixture.nativeElement.querySelector('child-comp')! as any;
 
-       const lView = childCompHostElm[MONKEY_PATCH_KEY_NAME];
-       expect(Array.isArray(lView)).toBeTruthy();
-       expect((myDir1Instance as any)[MONKEY_PATCH_KEY_NAME]).toBe(lView);
-       expect((myDir2Instance as any)[MONKEY_PATCH_KEY_NAME]).toBe(lView);
-       expect((childComponentInstance as any)[MONKEY_PATCH_KEY_NAME]).toBe(lView);
+    const lView = readPatchedData(childCompHostElm);
+    expect(Array.isArray(lView)).toBeTruthy();
+    expect(readPatchedData(myDir1Instance)).toBe(lView);
+    expect(readPatchedData(myDir2Instance)).toBe(lView);
+    expect(readPatchedData(childComponentInstance)).toBe(lView);
 
-       const childNodeContext = getLContext(childCompHostElm) !;
-       expect(childNodeContext.component).toBeFalsy();
-       expect(childNodeContext.directives).toBeFalsy();
-       assertMonkeyPatchValueIsLView(myDir1Instance);
-       assertMonkeyPatchValueIsLView(myDir2Instance);
-       assertMonkeyPatchValueIsLView(childComponentInstance);
+    const childNodeContext = getLContext(childCompHostElm)!;
+    expect(childNodeContext.component).toBeFalsy();
+    expect(childNodeContext.directives).toBeFalsy();
+    assertMonkeyPatchValueIsLView(myDir1Instance);
+    assertMonkeyPatchValueIsLView(myDir2Instance);
+    assertMonkeyPatchValueIsLView(childComponentInstance);
 
-       expect(getLContext(myDir1Instance)).toBe(childNodeContext);
-       expect(childNodeContext.component).toBeFalsy();
-       expect(childNodeContext.directives !.length).toEqual(2);
-       assertMonkeyPatchValueIsLView(myDir1Instance, false);
-       assertMonkeyPatchValueIsLView(myDir2Instance, false);
-       assertMonkeyPatchValueIsLView(childComponentInstance);
+    expect(getLContext(myDir1Instance)).toBe(childNodeContext);
+    expect(childNodeContext.component).toBeFalsy();
+    expect(childNodeContext.directives!.length).toEqual(2);
+    assertMonkeyPatchValueIsLView(myDir1Instance, false);
+    assertMonkeyPatchValueIsLView(myDir2Instance, false);
+    assertMonkeyPatchValueIsLView(childComponentInstance);
 
-       expect(getLContext(myDir2Instance)).toBe(childNodeContext);
-       expect(childNodeContext.component).toBeFalsy();
-       expect(childNodeContext.directives !.length).toEqual(2);
-       assertMonkeyPatchValueIsLView(myDir1Instance, false);
-       assertMonkeyPatchValueIsLView(myDir2Instance, false);
-       assertMonkeyPatchValueIsLView(childComponentInstance);
+    expect(getLContext(myDir2Instance)).toBe(childNodeContext);
+    expect(childNodeContext.component).toBeFalsy();
+    expect(childNodeContext.directives!.length).toEqual(2);
+    assertMonkeyPatchValueIsLView(myDir1Instance, false);
+    assertMonkeyPatchValueIsLView(myDir2Instance, false);
+    assertMonkeyPatchValueIsLView(childComponentInstance);
 
-       expect(getLContext(childComponentInstance)).toBe(childNodeContext);
-       expect(childNodeContext.component).toBeTruthy();
-       expect(childNodeContext.directives !.length).toEqual(2);
-       assertMonkeyPatchValueIsLView(myDir1Instance, false);
-       assertMonkeyPatchValueIsLView(myDir2Instance, false);
-       assertMonkeyPatchValueIsLView(childComponentInstance, false);
+    expect(getLContext(childComponentInstance)).toBe(childNodeContext);
+    expect(childNodeContext.component).toBeTruthy();
+    expect(childNodeContext.directives!.length).toEqual(2);
+    assertMonkeyPatchValueIsLView(myDir1Instance, false);
+    assertMonkeyPatchValueIsLView(myDir2Instance, false);
+    assertMonkeyPatchValueIsLView(childComponentInstance, false);
 
-       function assertMonkeyPatchValueIsLView(value: any, yesOrNo = true) {
-         expect(Array.isArray((value as any)[MONKEY_PATCH_KEY_NAME])).toBe(yesOrNo);
-       }
-     });
+    function assertMonkeyPatchValueIsLView(value: any, yesOrNo = true) {
+      expect(Array.isArray(readPatchedData(value))).toBe(yesOrNo);
+    }
+  });
 
-  it('should monkey-patch sub components with the view data and then replace them with the context result once a lookup occurs',
-     () => {
-       class ChildComp {
-         static ɵfac = () => new ChildComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: ChildComp,
-           selectors: [['child-comp']],
-           decls: 3,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: ChildComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelement(0, 'div');
-               ɵɵelement(1, 'div');
-               ɵɵelement(2, 'div');
-             }
-           }
-         });
-       }
+  it('should monkey-patch sub components with the view data and then replace them with the context result once a lookup occurs', () => {
+    @Component({
+      selector: 'child-comp',
+      template: `
+        <div></div>
+        <div></div>
+        <div></div>
+      `,
+    })
+    class ChildComp {}
 
-       class ParentComp {
-         static ɵfac = () => new ParentComp();
-         static ɵcmp = ɵɵdefineComponent({
-           type: ParentComp,
-           selectors: [['parent-comp']],
-           directives: [ChildComp],
-           decls: 2,
-           vars: 0,
-           template: (rf: RenderFlags, ctx: ParentComp) => {
-             if (rf & RenderFlags.Create) {
-               ɵɵelementStart(0, 'section');
-               ɵɵelementStart(1, 'child-comp');
-               ɵɵelementEnd();
-               ɵɵelementEnd();
-             }
-           }
-         });
-       }
+    @Component({
+      imports: [ChildComp],
+      template: `
+        <section>
+          <child-comp></child-comp>
+        </section>
+      `,
+    })
+    class ParentComp {}
 
-       const fixture = new ComponentFixture(ParentComp);
-       fixture.update();
+    const fixture = TestBed.createComponent(ParentComp);
+    fixture.detectChanges();
 
-       const host = fixture.hostElement;
-       const child = host.querySelector('child-comp') as any;
-       expect(child[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    const host = fixture.nativeElement;
+    const child = host.querySelector('child-comp') as any;
+    expect(readPatchedData(child)).toBeTruthy();
 
-       const context = getLContext(child) !;
-       expect(child[MONKEY_PATCH_KEY_NAME]).toBeTruthy();
+    const context = getLContext(child)!;
+    expect(readPatchedData(child)).toBeTruthy();
 
-       const componentData = context.lView[context.nodeIndex];
-       const component = componentData[CONTEXT];
-       expect(component instanceof ChildComp).toBeTruthy();
-       expect(component[MONKEY_PATCH_KEY_NAME]).toBe(context.lView);
+    const componentData = context.lView![context.nodeIndex];
+    const component = componentData[CONTEXT];
+    expect(component instanceof ChildComp).toBeTruthy();
+    expect(readPatchedData(component)).toBe(context.lView);
 
-       const componentContext = getLContext(component) !;
-       expect(component[MONKEY_PATCH_KEY_NAME]).toBe(componentContext);
-       expect(componentContext.nodeIndex).toEqual(context.nodeIndex);
-       expect(componentContext.native).toEqual(context.native);
-       expect(componentContext.lView).toEqual(context.lView);
-     });
+    const componentContext = getLContext(component)!;
+    expect(readPatchedData(component)).toBe(componentContext);
+    expect(componentContext.nodeIndex).toEqual(context.nodeIndex);
+    expect(componentContext.native).toEqual(context.native);
+    expect(componentContext.lView).toEqual(context.lView);
+  });
 });
 
 describe('sanitization', () => {
   it('should sanitize data using the provided sanitization interface', () => {
+    @Component({
+      template: ` <a [href]="href()"></a> `,
+    })
     class SanitizationComp {
-      static ɵfac = () => new SanitizationComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: SanitizationComp,
-        selectors: [['sanitize-this']],
-        decls: 1,
-        vars: 1,
-        template: (rf: RenderFlags, ctx: SanitizationComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelement(0, 'a');
-          }
-          if (rf & RenderFlags.Update) {
-            ɵɵproperty('href', ctx.href, ɵɵsanitizeUrl);
-          }
-        }
-      });
+      href = signal<any>('');
 
-      private href = '';
-
-      updateLink(href: any) { this.href = href; }
+      updateLink(href: any) {
+        this.href.set(href);
+      }
     }
 
-    const sanitizer = new LocalSanitizer((value) => { return 'http://bar'; });
+    const sanitizer = new LocalSanitizer((value) => {
+      return 'http://bar';
+    });
 
-    const fixture = new ComponentFixture(SanitizationComp, {sanitizer});
-    fixture.component.updateLink('http://foo');
-    fixture.update();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZoneChangeDetection(),
+        {
+          provide: Sanitizer,
+          useValue: sanitizer,
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(SanitizationComp);
+    fixture.componentInstance.updateLink('http://foo');
+    fixture.detectChanges();
 
-    const anchor = fixture.hostElement.querySelector('a') !;
+    const anchor = fixture.nativeElement.querySelector('a')!;
     expect(anchor.getAttribute('href')).toEqual('http://bar');
 
-    fixture.component.updateLink(sanitizer.bypassSecurityTrustUrl('http://foo'));
-    fixture.update();
+    fixture.componentInstance.updateLink(sanitizer.bypassSecurityTrustUrl('http://foo'));
+    fixture.detectChanges();
 
     expect(anchor.getAttribute('href')).toEqual('http://foo');
   });
 
   it('should sanitize HostBindings data using provided sanitization interface', () => {
     let hostBindingDir: UnsafeUrlHostBindingDir;
+
+    @Directive({
+      selector: '[unsafeUrlHostBindingDir]',
+    })
     class UnsafeUrlHostBindingDir {
-      // @HostBinding()
-      cite: any = 'http://cite-dir-value';
+      @HostBinding() href: any = 'http://href-dir-value';
 
-      static ɵfac = () => hostBindingDir = new UnsafeUrlHostBindingDir();
-      static ɵdir = ɵɵdefineDirective({
-        type: UnsafeUrlHostBindingDir,
-        selectors: [['', 'unsafeUrlHostBindingDir', '']],
-        hostVars: 1,
-        hostBindings: (rf: RenderFlags, ctx: any) => {
-          if (rf & RenderFlags.Update) {
-            ɵɵhostProperty('cite', ctx.cite, ɵɵsanitizeUrl);
-          }
-        }
-      });
+      constructor() {
+        hostBindingDir = this;
+      }
     }
 
-    class SimpleComp {
-      static ɵfac = () => new SimpleComp();
-      static ɵcmp = ɵɵdefineComponent({
-        type: SimpleComp,
-        selectors: [['sanitize-this']],
-        decls: 1,
-        vars: 0,
-        consts: [['unsafeUrlHostBindingDir', '']],
-        template: (rf: RenderFlags, ctx: SimpleComp) => {
-          if (rf & RenderFlags.Create) {
-            ɵɵelement(0, 'blockquote', 0);
-          }
-        },
-        directives: [UnsafeUrlHostBindingDir]
-      });
-    }
+    @Component({
+      imports: [UnsafeUrlHostBindingDir],
+      template: ` <a unsafeUrlHostBindingDir>text</a> `,
+      changeDetection: ChangeDetectionStrategy.Eager,
+    })
+    class SimpleComp {}
 
     const sanitizer = new LocalSanitizer((value) => 'http://bar');
 
-    const fixture = new ComponentFixture(SimpleComp, {sanitizer});
-    hostBindingDir !.cite = 'http://foo';
-    fixture.update();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZoneChangeDetection(),
+        {
+          provide: Sanitizer,
+          useValue: sanitizer,
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(SimpleComp);
+    hostBindingDir!.href = 'http://foo';
+    fixture.detectChanges();
 
-    const anchor = fixture.hostElement.querySelector('blockquote') !;
-    expect(anchor.getAttribute('cite')).toEqual('http://bar');
+    const anchor = fixture.nativeElement.querySelector('a')!;
+    expect(anchor.getAttribute('href')).toEqual('http://bar');
 
-    hostBindingDir !.cite = sanitizer.bypassSecurityTrustUrl('http://foo');
-    fixture.update();
+    hostBindingDir!.href = sanitizer.bypassSecurityTrustUrl('http://foo');
+    fixture.detectChanges();
 
-    expect(anchor.getAttribute('cite')).toEqual('http://foo');
+    expect(anchor.getAttribute('href')).toEqual('http://foo');
+  });
+
+  it('should throw when binding to animate element with attributeName="href"', () => {
+    @Component({
+      template: `<svg><animate attributeName="href" [to]="'foo'"></animate></svg>`,
+    })
+    class TestComp {}
+
+    TestBed.configureTestingModule({
+      providers: [provideZoneChangeDetection()],
+    });
+    const fixture = TestBed.createComponent(TestComp);
+    expect(() => fixture.detectChanges()).toThrowError(
+      /Angular has detected that the `to` was applied/,
+    );
+  });
+
+  // The SVG `attributeName` is case-sensitive when accessed via the DOM API
+  // (i.e. `setAttribute('attributename', ...)` and `setAttribute('attributeName', ...)`
+  // create two distinct attributes). However, the browser tokenizer normalizes
+  // the lowercase form `attributename` to `attributeName` on initial parsing,
+  // which means the client-side sanitizer still ends up seeing `attributeName`.
+  // The SSR renderer (Domino) does not perform this normalization, so we
+  // explicitly look up the lowercase form as well to make sure the sanitizer
+  // is triggered consistently in both environments.
+  for (const attr of ['attributeName', 'attributename', 'attributenAme']) {
+    it(`should throw when binding to set element with ${attr}="href"`, () => {
+      @Component({
+        template: `<svg><set ${attr}="href" [attr.to]="'foo'"></set></svg>`,
+      })
+      class TestComp {}
+
+      TestBed.configureTestingModule({
+        providers: [provideZoneChangeDetection()],
+      });
+      const fixture = TestBed.createComponent(TestComp);
+      expect(() => fixture.detectChanges()).toThrowError(
+        /Angular has detected that the `to` was applied/,
+      );
+    });
+  }
+
+  // One carrier per attribute: directive metadata has to be statically analyzable, so the bound
+  // attribute name cannot be interpolated into `host`.
+  const UNSAFE_VALUE = 'javascript:alert(1)';
+
+  @Directive({selector: '[bind-to]', host: {'[attr.to]': 'value'}})
+  class BindTo {
+    value = UNSAFE_VALUE;
+  }
+
+  @Directive({selector: '[bind-from]', host: {'[attr.from]': 'value'}})
+  class BindFrom {
+    value = UNSAFE_VALUE;
+  }
+
+  @Directive({selector: '[bind-values]', host: {'[attr.values]': 'value'}})
+  class BindValues {
+    value = UNSAFE_VALUE;
+  }
+
+  @Directive({selector: '[bind-attribute-name]', host: {'[attr.attributeName]': 'value'}})
+  class BindAttributeName {
+    value = UNSAFE_VALUE;
+  }
+
+  const attrCarriers = {
+    'to': BindTo,
+    'from': BindFrom,
+    'values': BindValues,
+    'attributeName': BindAttributeName,
+  };
+
+  // Binds one attribute on a host element created in the HTML namespace. Going through a concrete
+  // `hostElement` keeps the tag name out of the template, which lets the cases below be table
+  // driven. Returns the change detection call so the caller can assert on it.
+  function bindAttributeOutsideSvg(
+    tagName: string,
+    attrName: keyof typeof attrCarriers,
+    staticAttributeName: string,
+  ): () => void {
+    @Component({
+      template: '',
+    })
+    class DynamicHost {}
+
+    const hostElement = document.createElement(tagName);
+    hostElement.setAttribute('attributeName', staticAttributeName);
+
+    const componentRef = createComponent(DynamicHost, {
+      hostElement,
+      environmentInjector: TestBed.inject(EnvironmentInjector),
+      directives: [attrCarriers[attrName]],
+    });
+
+    return () => {
+      try {
+        componentRef.changeDetectorRef.detectChanges();
+      } finally {
+        componentRef.destroy();
+      }
+    };
+  }
+
+  // An animation element declared outside of an `<svg>` is created in the HTML namespace, but still
+  // animates once it ends up inside an `<svg>` subtree - for example when it is projected into one
+  // and the server-rendered markup is re-parsed by the browser.
+  const svgAnimationAttrs: Record<string, (keyof typeof attrCarriers)[]> = {
+    'set': ['to', 'attributeName'],
+    'animate': ['to', 'from', 'values', 'attributeName'],
+    'animateMotion': ['attributeName'],
+    'animateTransform': ['attributeName'],
+  };
+
+  for (const [tagName, attrNames] of Object.entries(svgAnimationAttrs)) {
+    for (const attrName of attrNames) {
+      it(`should throw when binding to \`${attrName}\` on a <${tagName}> outside of an svg element`, () => {
+        const detectChanges = bindAttributeOutsideSvg(tagName, attrName, 'href');
+
+        // The tag name is reported as the security check lower-cased it.
+        expect(detectChanges).toThrowError(
+          new RegExp(
+            `Angular has detected that the \`${attrName}\` was applied as a binding ` +
+              `to the <${tagName.toLowerCase()}> element`,
+          ),
+        );
+      });
+    }
+  }
+
+  it('should throw when binding to a set element projected into an svg element', () => {
+    @Component({
+      selector: 'svg-wrapper',
+      template: `
+        <svg>
+          <a>
+            <g>
+              <ng-content></ng-content>
+            </g>
+          </a>
+        </svg>
+      `,
+    })
+    class SvgWrapper {}
+
+    @Component({
+      selector: 'test-comp',
+      imports: [SvgWrapper],
+      template: `
+        <svg-wrapper>
+          <set attributeName="href" [attr.to]="'javascript:alert(1)'"></set>
+        </svg-wrapper>
+      `,
+    })
+    class TestComp {}
+
+    const fixture = TestBed.createComponent(TestComp);
+    expect(() => fixture.detectChanges()).toThrowError(
+      /Angular has detected that the `to` was applied/,
+    );
+  });
+
+  it('should throw when binding to a dynamically created set component host', () => {
+    @Component({
+      selector: 'set[drilldown]',
+      template: '',
+      host: {
+        'attributeName': 'href',
+        '[attr.to]': 'target',
+      },
+    })
+    class DynamicSetComp {
+      target = 'javascript:alert(1)';
+    }
+
+    @Component({
+      selector: 'test-comp',
+      template: '',
+    })
+    class TestComp {
+      readonly viewContainerRef = inject(ViewContainerRef);
+    }
+
+    const fixture = TestBed.createComponent(TestComp);
+    fixture.componentInstance.viewContainerRef.createComponent(DynamicSetComp);
+
+    expect(() => fixture.detectChanges()).toThrowError(
+      /Angular has detected that the `to` was applied/,
+    );
+  });
+
+  it('should not throw when binding to a set element outside of an svg element when attributeName is not href', () => {
+    expect(bindAttributeOutsideSvg('set', 'to', 'display')).not.toThrow();
+  });
+
+  it('should not throw when binding to animate element when attributeName is not href', () => {
+    @Component({
+      template: `<svg><animate attributeName="display" [to]="'foo'"></animate></svg>`,
+    })
+    class TestComp {}
+
+    TestBed.configureTestingModule({
+      providers: [provideZoneChangeDetection()],
+    });
+    const fixture = TestBed.createComponent(TestComp);
+    expect(() => fixture.detectChanges()).not.toThrow();
+  });
+
+  it('should throw on uppercase iframe element', () => {
+    @Directive({
+      selector: '[unsafeUrlHostBindingDir]',
+      host: {
+        '[attr.src]': '"http://src-dir-value"',
+      },
+    })
+    class UnsafeUrlHostBindingDir {}
+
+    @Component({
+      imports: [UnsafeUrlHostBindingDir],
+      template: ` <IFRAME unsafeUrlHostBindingDir></IFRAME>`,
+    })
+    class SimpleComp {}
+
+    const fixture = TestBed.createComponent(SimpleComp);
+    expect(() => fixture.detectChanges()).toThrowError(
+      /NG0904: unsafe value used in a resource URL/,
+    );
+  });
+
+  it('should throw on uppercase SRC attribute on iframe element', () => {
+    @Directive({
+      selector: '[unsafeUrlHostBindingDir]',
+      host: {
+        '[attr.SRC]': '"http://src-dir-value"',
+      },
+    })
+    class UnsafeUrlHostBindingDir {}
+
+    @Component({
+      imports: [UnsafeUrlHostBindingDir],
+      template: ` <iframe unsafeUrlHostBindingDir></iframe>`,
+    })
+    class SimpleComp {}
+
+    const fixture = TestBed.createComponent(SimpleComp);
+    expect(() => fixture.detectChanges()).toThrowError(
+      /NG0904: unsafe value used in a resource URL/,
+    );
   });
 });
 
 class LocalSanitizedValue {
   constructor(public value: any) {}
-  toString() { return this.value; }
+  toString() {
+    return this.value;
+  }
 }
 
 class LocalSanitizer implements Sanitizer {
-  constructor(private _interceptor: (value: string|null|any) => string) {}
+  constructor(private _interceptor: (value: string | null | any) => string) {}
 
-  sanitize(context: SecurityContext, value: LocalSanitizedValue|string|null): string|null {
+  sanitize(context: SecurityContext, value: LocalSanitizedValue | string | null): string | null {
     if (value instanceof LocalSanitizedValue) {
       return value.toString();
     }
@@ -1174,14 +908,7 @@ class LocalSanitizer implements Sanitizer {
   bypassSecurityTrustScript(value: string) {}
   bypassSecurityTrustResourceUrl(value: string) {}
 
-  bypassSecurityTrustUrl(value: string) { return new LocalSanitizedValue(value); }
-}
-
-class ProxyRenderer3Factory implements RendererFactory3 {
-  lastCapturedType: RendererType2|null = null;
-
-  createRenderer(hostElement: RElement|null, rendererType: RendererType2|null): Renderer3 {
-    this.lastCapturedType = rendererType;
-    return domRendererFactory3.createRenderer(hostElement, rendererType);
+  bypassSecurityTrustUrl(value: string) {
+    return new LocalSanitizedValue(value);
   }
 }

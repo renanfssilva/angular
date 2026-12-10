@@ -1,23 +1,49 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {ChangeDetectionStrategy, ChangeDetectorRef, Component, Directive, Inject, Injectable, InjectionToken, Input, NgModule, OnDestroy, Pipe, PipeTransform, ViewChild} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
-import {expect} from '@angular/platform-browser/testing/src/matchers';
+import {CommonModule} from '@angular/common';
+import {expect} from '@angular/private/testing/matchers';
+import {
+  ChangeDetectorRef,
+  Component,
+  Directive,
+  forwardRef,
+  Inject,
+  Injectable,
+  InjectionToken,
+  Input,
+  NgModule,
+  OnDestroy,
+  Pipe,
+  PipeTransform,
+  signal,
+  ViewChild,
+  ɵɵdefineInjectable,
+  ɵɵdefinePipe,
+  ɵɵgetInheritedFactory,
+  ɵɵinject,
+} from '../../src/core';
+import {TestBed} from '../../testing';
 
 describe('pipe', () => {
-  @Pipe({name: 'countingPipe'})
+  @Pipe({
+    name: 'countingPipe',
+  })
   class CountingPipe implements PipeTransform {
     state: number = 0;
-    transform(value: any) { return `${value} state:${this.state++}`; }
+    transform(value: any) {
+      return `${value} state:${this.state++}`;
+    }
   }
 
-  @Pipe({name: 'multiArgPipe'})
+  @Pipe({
+    name: 'multiArgPipe',
+  })
   class MultiArgPipe implements PipeTransform {
     transform(value: any, arg1: any, arg2: any, arg3 = 'default') {
       return `${value} ${arg1} ${arg2} ${arg3}`;
@@ -27,53 +53,43 @@ describe('pipe', () => {
   it('should support interpolation', () => {
     @Component({
       template: '{{person.name | countingPipe}}',
+      imports: [CountingPipe],
     })
     class App {
       person = {name: 'bob'};
     }
 
-    TestBed.configureTestingModule({declarations: [App, CountingPipe]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toBe('bob state:0');
   });
 
-  it('should throw if pipe is not found', () => {
-    @Component({
-      template: '{{1 | randomPipeName}}',
-    })
-    class App {
-    }
-
-    TestBed.configureTestingModule({declarations: [App]});
-
-    expect(() => {
-      const fixture = TestBed.createComponent(App);
-      fixture.detectChanges();
-    }).toThrowError(/The pipe 'randomPipeName' could not be found/);
-  });
-
   it('should support bindings', () => {
-    @Directive({selector: '[my-dir]'})
+    @Directive({
+      selector: '[my-dir]',
+    })
     class Dir {
-      @Input()
-      dirProp: string = '';
+      @Input() dirProp: string = '';
     }
 
-    @Pipe({name: 'double'})
+    @Pipe({
+      name: 'double',
+    })
     class DoublePipe implements PipeTransform {
-      transform(value: any) { return `${value}${value}`; }
+      transform(value: any) {
+        return `${value}${value}`;
+      }
     }
 
     @Component({
-      template: `<div my-dir [dirProp]="'a'|double"></div>`,
+      template: `<div my-dir [dirProp]="'a' | double"></div>`,
+      imports: [Dir, DoublePipe],
     })
     class App {
-      @ViewChild(Dir) directive !: Dir;
+      @ViewChild(Dir) directive!: Dir;
     }
 
-    TestBed.configureTestingModule({declarations: [App, DoublePipe, Dir]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -82,13 +98,13 @@ describe('pipe', () => {
 
   it('should support arguments in pipes', () => {
     @Component({
-      template: `{{person.name | multiArgPipe:'one':person.address.city}}`,
+      template: `{{ person.name | multiArgPipe: 'one' : person.address.city }}`,
+      imports: [MultiArgPipe],
     })
     class App {
       person = {name: 'value', address: {city: 'two'}};
     }
 
-    TestBed.configureTestingModule({declarations: [App, MultiArgPipe]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -97,13 +113,13 @@ describe('pipe', () => {
 
   it('should support calling pipes with different number of arguments', () => {
     @Component({
-      template: `{{person.name | multiArgPipe:'a':'b'}} {{0 | multiArgPipe:1:2:3}}`,
+      template: `{{ person.name | multiArgPipe: 'a' : 'b' }} {{ 0 | multiArgPipe: 1 : 2 : 3 }}`,
+      imports: [MultiArgPipe],
     })
     class App {
       person = {name: 'value'};
     }
 
-    TestBed.configureTestingModule({declarations: [App, MultiArgPipe]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -111,26 +127,35 @@ describe('pipe', () => {
   });
 
   it('should pick a Pipe defined in `declarations` over imported Pipes', () => {
-    @Pipe({name: 'number'})
+    @Pipe({
+      name: 'number',
+      standalone: false,
+    })
     class PipeA implements PipeTransform {
-      transform(value: any) { return `PipeA: ${value}`; }
+      transform(value: any) {
+        return `PipeA: ${value}`;
+      }
     }
 
     @NgModule({
       declarations: [PipeA],
       exports: [PipeA],
     })
-    class ModuleA {
-    }
+    class ModuleA {}
 
-    @Pipe({name: 'number'})
+    @Pipe({
+      name: 'number',
+      standalone: false,
+    })
     class PipeB implements PipeTransform {
-      transform(value: any) { return `PipeB: ${value}`; }
+      transform(value: any) {
+        return `PipeB: ${value}`;
+      }
     }
 
     @Component({
-      selector: 'app',
       template: '{{ count | number }}',
+      standalone: false,
     })
     class App {
       count = 10;
@@ -146,54 +171,63 @@ describe('pipe', () => {
     expect(fixture.nativeElement.textContent).toBe('PipeB: 10');
   });
 
-  it('should respect imported module order when selecting Pipe (last imported Pipe is used)',
-     () => {
-       @Pipe({name: 'number'})
-       class PipeA implements PipeTransform {
-         transform(value: any) { return `PipeA: ${value}`; }
-       }
+  it('should respect imported module order when selecting Pipe (last imported Pipe is used)', () => {
+    @Pipe({
+      name: 'number',
+      standalone: false,
+    })
+    class PipeA implements PipeTransform {
+      transform(value: any) {
+        return `PipeA: ${value}`;
+      }
+    }
 
-       @NgModule({
-         declarations: [PipeA],
-         exports: [PipeA],
-       })
-       class ModuleA {
-       }
+    @NgModule({
+      declarations: [PipeA],
+      exports: [PipeA],
+    })
+    class ModuleA {}
 
-       @Pipe({name: 'number'})
-       class PipeB implements PipeTransform {
-         transform(value: any) { return `PipeB: ${value}`; }
-       }
+    @Pipe({
+      name: 'number',
+      standalone: false,
+    })
+    class PipeB implements PipeTransform {
+      transform(value: any) {
+        return `PipeB: ${value}`;
+      }
+    }
 
-       @NgModule({
-         declarations: [PipeB],
-         exports: [PipeB],
-       })
-       class ModuleB {
-       }
+    @NgModule({
+      declarations: [PipeB],
+      exports: [PipeB],
+    })
+    class ModuleB {}
 
-       @Component({
-         selector: 'app',
-         template: '{{ count | number }}',
-       })
-       class App {
-         count = 10;
-       }
+    @Component({
+      template: '{{ count | number }}',
+      standalone: false,
+    })
+    class App {
+      count = 10;
+    }
 
-       TestBed.configureTestingModule({
-         imports: [ModuleA, ModuleB],
-         declarations: [App],
-       });
-       const fixture = TestBed.createComponent(App);
-       fixture.detectChanges();
+    TestBed.configureTestingModule({
+      imports: [ModuleA, ModuleB],
+      declarations: [App],
+    });
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
 
-       expect(fixture.nativeElement.textContent).toBe('PipeB: 10');
-     });
+    expect(fixture.nativeElement.textContent).toBe('PipeB: 10');
+  });
 
   it('should do nothing when no change', () => {
     let calls: any[] = [];
 
-    @Pipe({name: 'identityPipe'})
+    @Pipe({
+      name: 'identityPipe',
+    })
     class IdentityPipe implements PipeTransform {
       transform(value: any) {
         calls.push(value);
@@ -202,13 +236,13 @@ describe('pipe', () => {
     }
 
     @Component({
-      template: `{{person.name | identityPipe}}`,
+      template: `{{ person.name | identityPipe }}`,
+      imports: [IdentityPipe],
     })
     class App {
       person = {name: 'Megatron'};
     }
 
-    TestBed.configureTestingModule({declarations: [App, IdentityPipe]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -220,89 +254,149 @@ describe('pipe', () => {
   });
 
   it('should support duplicates by using the later entry', () => {
-    @Pipe({name: 'duplicatePipe'})
+    @Pipe({
+      name: 'duplicatePipe',
+    })
     class DuplicatePipe1 implements PipeTransform {
-      transform(value: any) { return `${value} from duplicate 1`; }
+      transform(value: any) {
+        return `${value} from duplicate 1`;
+      }
     }
 
-    @Pipe({name: 'duplicatePipe'})
+    @Pipe({
+      name: 'duplicatePipe',
+    })
     class DuplicatePipe2 implements PipeTransform {
-      transform(value: any) { return `${value} from duplicate 2`; }
+      transform(value: any) {
+        return `${value} from duplicate 2`;
+      }
     }
 
     @Component({
       template: '{{person.name | duplicatePipe}}',
+      imports: [DuplicatePipe1, DuplicatePipe2],
     })
     class App {
       person = {name: 'bob'};
     }
 
-    TestBed.configureTestingModule({declarations: [App, DuplicatePipe1, DuplicatePipe2]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
     expect(fixture.nativeElement.textContent).toEqual('bob from duplicate 2');
   });
 
-  it('should support pipe in context of ternary operator', () => {
-    @Pipe({name: 'pipe'})
+  it('should support pipe in context of ternary operator', async () => {
+    @Pipe({
+      name: 'pipe',
+    })
     class MyPipe implements PipeTransform {
-      transform(value: any): any { return value; }
+      transform(value: any): any {
+        return value;
+      }
     }
 
     @Component({
-      template: `{{ condition ? 'a' : 'b' | pipe }}`,
+      template: `{{ condition() ? 'a' : ('b' | pipe) }}`,
+      imports: [MyPipe],
     })
     class App {
-      condition = false;
+      condition = signal(false);
     }
 
-    TestBed.configureTestingModule({declarations: [App, MyPipe]});
     const fixture = TestBed.createComponent(App);
-    fixture.detectChanges();
-
+    await fixture.whenStable();
     expect(fixture.nativeElement).toHaveText('b');
 
-    fixture.componentInstance.condition = true;
-    fixture.detectChanges();
+    fixture.componentInstance.condition.set(true);
+    await fixture.whenStable();
     expect(fixture.nativeElement).toHaveText('a');
   });
 
-  describe('pure', () => {
-    it('should call pure pipes only if the arguments change', () => {
-      @Component({
-        template: '{{person.name | countingPipe}}',
-      })
-      class App {
-        person = {name: null as string | null};
+  // This test uses AOT-generated code, because we can't capture the same behavior that we want
+  // when going through `TestBed`. Here we're testing the behavior of AOT-compiled code which
+  // differs from the JIT code in `TestBed`, because it includes a `ɵɵgetInheritedFactory` call
+  // when the pipe is using inheritance.
+  it('should be able to use DI in a Pipe that extends an Injectable', () => {
+    @Injectable({providedIn: 'root'})
+    class SayHelloService {
+      getHello() {
+        return 'Hello there';
+      }
+    }
+
+    // The generated code corresponds to the following decorator:
+    // @Injectable()
+    class ParentPipe {
+      constructor(protected sayHelloService: SayHelloService) {}
+
+      static ɵfac = (t?: any) => new (t || ParentPipe)(ɵɵinject(SayHelloService));
+      static ɵprov = ɵɵdefineInjectable({token: ParentPipe, factory: ParentPipe.ɵfac});
+    }
+
+    // The generated code corresponds to the following decorator:
+    // @Pipe({name: 'sayHello', pure: true})
+    class SayHelloPipe extends ParentPipe implements PipeTransform {
+      transform() {
+        return this.sayHelloService.getHello();
       }
 
-      TestBed.configureTestingModule({declarations: [App, CountingPipe]});
+      static override ɵfac = (t?: any) => ɵɵgetInheritedFactory(t || SayHelloPipe)(SayHelloPipe);
+      static ɵpipe = ɵɵdefinePipe({
+        name: 'sayHello',
+        type: SayHelloPipe,
+        pure: true,
+      });
+    }
+
+    @Component({
+      template: '{{ value | sayHello }}',
+      imports: [SayHelloPipe],
+    })
+    class AppComponent {
+      value = 'test';
+    }
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toBe('Hello there');
+  });
+
+  describe('pure', () => {
+    it('should call pure pipes only if the arguments change', async () => {
+      @Component({
+        template: '{{person().name | countingPipe}}',
+        imports: [CountingPipe],
+      })
+      class App {
+        person = signal({name: null as string | null});
+      }
+
       const fixture = TestBed.createComponent(App);
-      fixture.detectChanges();
+      await fixture.whenStable();
 
       // change from undefined -> null
-      fixture.componentInstance.person.name = null;
-      fixture.detectChanges();
+      fixture.componentInstance.person.set({name: null});
+      await fixture.whenStable();
       expect(fixture.nativeElement.textContent).toEqual('null state:0');
 
-      fixture.detectChanges();
+      await fixture.whenStable();
       expect(fixture.nativeElement.textContent).toEqual('null state:0');
 
       // change from null -> some value
-      fixture.componentInstance.person.name = 'bob';
-      fixture.detectChanges();
+      fixture.componentInstance.person.set({name: 'bob'});
+      await fixture.whenStable();
       expect(fixture.nativeElement.textContent).toEqual('bob state:1');
 
-      fixture.detectChanges();
+      await fixture.whenStable();
       expect(fixture.nativeElement.textContent).toEqual('bob state:1');
 
       // change from some value -> some other value
-      fixture.componentInstance.person.name = 'bart';
-      fixture.detectChanges();
+      fixture.componentInstance.person.set({name: 'bart'});
+      await fixture.whenStable();
       expect(fixture.nativeElement.textContent).toEqual('bart state:2');
 
-      fixture.detectChanges();
+      await fixture.whenStable();
       expect(fixture.nativeElement.textContent).toEqual('bart state:2');
     });
   });
@@ -310,58 +404,70 @@ describe('pipe', () => {
   describe('impure', () => {
     let impurePipeInstances: CountingImpurePipe[] = [];
 
-    @Pipe({name: 'countingImpurePipe', pure: false})
+    @Pipe({
+      name: 'countingImpurePipe',
+      pure: false,
+    })
     class CountingImpurePipe implements PipeTransform {
       state: number = 0;
-      transform(value: any) { return `${value} state:${this.state++}`; }
-      constructor() { impurePipeInstances.push(this); }
+      transform(value: any) {
+        return `${value} state:${this.state++}`;
+      }
+      constructor() {
+        impurePipeInstances.push(this);
+      }
     }
 
-    beforeEach(() => impurePipeInstances = []);
-    afterEach(() => impurePipeInstances = []);
+    beforeEach(() => {
+      impurePipeInstances = [];
+    });
+    afterEach(() => {
+      impurePipeInstances = [];
+    });
 
-    it('should call impure pipes on each change detection run', () => {
+    it('should call impure pipes on each change detection run', async () => {
       @Component({
-        template: '{{person.name | countingImpurePipe}}',
+        template: '{{person().name | countingImpurePipe}}',
+        imports: [CountingImpurePipe],
       })
       class App {
-        person = {name: 'bob'};
+        person = signal({name: 'bob'});
       }
 
-      TestBed.configureTestingModule({declarations: [App, CountingImpurePipe]});
       const fixture = TestBed.createComponent(App);
       const pipe = impurePipeInstances[0];
 
       spyOn(pipe, 'transform').and.returnValue('');
       expect(pipe.transform).not.toHaveBeenCalled();
 
-      fixture.detectChanges();
-      expect(pipe.transform).toHaveBeenCalledTimes(2);
+      await fixture.whenStable();
+      expect(pipe.transform).toHaveBeenCalledTimes(1);
 
-      fixture.detectChanges();
-      expect(pipe.transform).toHaveBeenCalledTimes(4);
+      // Pipe sees the same name, should still be invoked
+      fixture.componentInstance.person.set({name: 'bob'});
+      await fixture.whenStable();
+      expect(pipe.transform).toHaveBeenCalledTimes(2);
     });
 
     it('should not cache impure pipes', () => {
       @Component({
         template: `
-          <div [id]="0 | countingImpurePipe">{{1 | countingImpurePipe}}</div>
-          <div [id]="2 | countingImpurePipe">{{3 | countingImpurePipe}}</div>
+          <div [id]="0 | countingImpurePipe">{{ 1 | countingImpurePipe }}</div>
+          <div [id]="2 | countingImpurePipe">{{ 3 | countingImpurePipe }}</div>
         `,
+        imports: [CountingImpurePipe],
       })
-      class App {
-      }
+      class App {}
 
-      TestBed.configureTestingModule({declarations: [App, CountingImpurePipe]});
       TestBed.createComponent(App);
 
       expect(impurePipeInstances.length).toEqual(4);
-      expect(impurePipeInstances[0]).toBeAnInstanceOf(CountingImpurePipe);
-      expect(impurePipeInstances[1]).toBeAnInstanceOf(CountingImpurePipe);
+      expect(impurePipeInstances[0]).toBeInstanceOf(CountingImpurePipe);
+      expect(impurePipeInstances[1]).toBeInstanceOf(CountingImpurePipe);
       expect(impurePipeInstances[1]).not.toBe(impurePipeInstances[0]);
-      expect(impurePipeInstances[2]).toBeAnInstanceOf(CountingImpurePipe);
+      expect(impurePipeInstances[2]).toBeInstanceOf(CountingImpurePipe);
       expect(impurePipeInstances[2]).not.toBe(impurePipeInstances[0]);
-      expect(impurePipeInstances[3]).toBeAnInstanceOf(CountingImpurePipe);
+      expect(impurePipeInstances[3]).toBeInstanceOf(CountingImpurePipe);
       expect(impurePipeInstances[3]).not.toBe(impurePipeInstances[0]);
     });
   });
@@ -370,19 +476,24 @@ describe('pipe', () => {
     it('should call ngOnDestroy on pipes', () => {
       let destroyCalls = 0;
 
-      @Pipe({name: 'pipeWithOnDestroy'})
+      @Pipe({
+        name: 'pipeWithOnDestroy',
+      })
       class PipeWithOnDestroy implements PipeTransform, OnDestroy {
-        ngOnDestroy() { destroyCalls++; }
-        transform(value: any): any { return null; }
+        ngOnDestroy() {
+          destroyCalls++;
+        }
+        transform(value: any): any {
+          return null;
+        }
       }
 
       @Component({
         template: '{{1 | pipeWithOnDestroy}}',
+        imports: [PipeWithOnDestroy],
       })
-      class App {
-      }
+      class App {}
 
-      TestBed.configureTestingModule({declarations: [App, PipeWithOnDestroy]});
       const fixture = TestBed.createComponent(App);
       fixture.detectChanges();
       fixture.destroy();
@@ -398,20 +509,25 @@ describe('pipe', () => {
         title = 'Service Title';
       }
 
-      @Pipe({name: 'myConcatPipe'})
+      @Pipe({
+        name: 'myConcatPipe',
+      })
       class ConcatPipe implements PipeTransform {
         constructor(public service: Service) {}
-        transform(value: string): string { return `${value} - ${this.service.title}`; }
+        transform(value: string): string {
+          return `${value} - ${this.service.title}`;
+        }
       }
 
       @Component({
         template: '{{title | myConcatPipe}}',
+        imports: [ConcatPipe],
       })
       class App {
         title = 'MyComponent Title';
       }
 
-      TestBed.configureTestingModule({declarations: [App, ConcatPipe], providers: [Service]});
+      TestBed.configureTestingModule({providers: [Service]});
       const fixture = TestBed.createComponent(App);
       fixture.detectChanges();
 
@@ -425,22 +541,26 @@ describe('pipe', () => {
 
       const token = new InjectionToken<Service>('service token');
 
-      @Pipe({name: 'myConcatPipe'})
+      @Pipe({
+        name: 'myConcatPipe',
+      })
       class ConcatPipe implements PipeTransform {
         constructor(@Inject(token) public service: Service) {}
-        transform(value: string): string { return `${value} - ${this.service.title}`; }
+        transform(value: string): string {
+          return `${value} - ${this.service.title}`;
+        }
       }
 
       @Component({
         template: '{{title | myConcatPipe}}',
+        imports: [ConcatPipe],
       })
       class App {
         title = 'MyComponent Title';
       }
 
       TestBed.configureTestingModule({
-        declarations: [App, ConcatPipe],
-        providers: [{provide: token, useValue: new Service()}]
+        providers: [{provide: token, useValue: new Service()}],
       });
       const fixture = TestBed.createComponent(App);
       fixture.detectChanges();
@@ -455,17 +575,22 @@ describe('pipe', () => {
       }
 
       @NgModule({providers: [Service]})
-      class SomeModule {
-      }
+      class SomeModule {}
 
-      @Pipe({name: 'myConcatPipe'})
+      @Pipe({
+        name: 'myConcatPipe',
+        standalone: false,
+      })
       class ConcatPipe implements PipeTransform {
         constructor(public service: Service) {}
-        transform(value: string): string { return `${value} - ${this.service.title}`; }
+        transform(value: string): string {
+          return `${value} - ${this.service.title}`;
+        }
       }
 
       @Component({
         template: '{{title | myConcatPipe}}',
+        standalone: false,
       })
       class App {
         title = 'MyComponent Title';
@@ -478,125 +603,130 @@ describe('pipe', () => {
       expect(fixture.nativeElement.textContent).toBe('MyComponent Title - Service Title');
     });
 
-    it('should inject the ChangeDetectorRef of the containing view when using pipe inside a component input',
-       () => {
-         let pipeChangeDetectorRef: ChangeDetectorRef|undefined;
+    it('should inject the ChangeDetectorRef of the containing view when using pipe inside a component input', () => {
+      let pipeChangeDetectorRef: ChangeDetectorRef | undefined;
 
-         @Component({
-           changeDetection: ChangeDetectionStrategy.OnPush,
-           selector: 'some-comp',
-           template: 'Inner value: "{{displayValue}}"',
-         })
-         class SomeComp {
-           @Input() value: any;
-           displayValue = 0;
-         }
+      @Component({
+        selector: 'some-comp',
+        template: 'Inner value: "{{displayValue}}"',
+      })
+      class SomeComp {
+        @Input() value: any;
+        displayValue = 0;
+      }
 
-         @Component({
-           changeDetection: ChangeDetectionStrategy.OnPush,
-           template: `
-              <some-comp [value]="pipeValue | testPipe"></some-comp>
-              Outer value: "{{displayValue}}"
-            `,
-         })
-         class App {
-           @Input() something: any;
-           @ViewChild(SomeComp) comp !: SomeComp;
-           pipeValue = 10;
-           displayValue = 0;
-         }
+      @Component({
+        template: `
+          <some-comp [value]="pipeValue | testPipe"></some-comp>
+          Outer value: "{{ displayValue }}"
+        `,
 
-         @Pipe({name: 'testPipe'})
-         class TestPipe implements PipeTransform {
-           constructor(changeDetectorRef: ChangeDetectorRef) {
-             pipeChangeDetectorRef = changeDetectorRef;
-           }
+        imports: [SomeComp, forwardRef(() => TestPipe)],
+      })
+      class App {
+        @Input() something: any;
+        @ViewChild(SomeComp) comp!: SomeComp;
+        pipeValue = 10;
+        displayValue = 0;
+      }
 
-           transform() { return ''; }
-         }
+      @Pipe({
+        name: 'testPipe',
+      })
+      class TestPipe implements PipeTransform {
+        constructor(changeDetectorRef: ChangeDetectorRef) {
+          pipeChangeDetectorRef = changeDetectorRef;
+        }
 
-         TestBed.configureTestingModule({declarations: [App, SomeComp, TestPipe]});
-         const fixture = TestBed.createComponent(App);
-         fixture.detectChanges();
+        transform() {
+          return '';
+        }
+      }
 
-         fixture.componentInstance.displayValue = 1;
-         fixture.componentInstance.comp.displayValue = 1;
-         pipeChangeDetectorRef !.markForCheck();
-         fixture.detectChanges();
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
 
-         expect(fixture.nativeElement.textContent).toContain('Outer value: "1"');
-         expect(fixture.nativeElement.textContent).toContain('Inner value: "0"');
-       });
+      fixture.componentInstance.displayValue = 1;
+      fixture.componentInstance.comp.displayValue = 1;
+      pipeChangeDetectorRef!.markForCheck();
+      fixture.detectChanges();
 
-    it('should inject the ChangeDetectorRef of the containing view when using pipe inside a component input which has child nodes',
-       () => {
-         let pipeChangeDetectorRef: ChangeDetectorRef|undefined;
+      expect(fixture.nativeElement.textContent).toContain('Outer value: "1"');
+      expect(fixture.nativeElement.textContent).toContain('Inner value: "0"');
+    });
 
-         @Component({
-           changeDetection: ChangeDetectionStrategy.OnPush,
-           selector: 'some-comp',
-           template: 'Inner value: "{{displayValue}}" <ng-content></ng-content>',
-         })
-         class SomeComp {
-           @Input() value: any;
-           displayValue = 0;
-         }
+    it('should inject the ChangeDetectorRef of the containing view when using pipe inside a component input which has child nodes', () => {
+      let pipeChangeDetectorRef: ChangeDetectorRef | undefined;
 
-         @Component({
-           changeDetection: ChangeDetectionStrategy.OnPush,
-           template: `
-              <some-comp [value]="pipeValue | testPipe">
-                <div>Hello</div>
-              </some-comp>
-              Outer value: "{{displayValue}}"
-            `,
-         })
-         class App {
-           @Input() something: any;
-           @ViewChild(SomeComp) comp !: SomeComp;
-           pipeValue = 10;
-           displayValue = 0;
-         }
+      @Component({
+        selector: 'some-comp',
+        template: 'Inner value: "{{displayValue}}" <ng-content></ng-content>',
+      })
+      class SomeComp {
+        @Input() value: any;
+        displayValue = 0;
+      }
 
-         @Pipe({name: 'testPipe'})
-         class TestPipe implements PipeTransform {
-           constructor(changeDetectorRef: ChangeDetectorRef) {
-             pipeChangeDetectorRef = changeDetectorRef;
-           }
+      @Component({
+        template: `
+          <some-comp [value]="pipeValue | testPipe">
+            <div>Hello</div>
+          </some-comp>
+          Outer value: "{{ displayValue }}"
+        `,
 
-           transform() { return ''; }
-         }
+        imports: [SomeComp, forwardRef(() => TestPipe)],
+      })
+      class App {
+        @Input() something: any;
+        @ViewChild(SomeComp) comp!: SomeComp;
+        pipeValue = 10;
+        displayValue = 0;
+      }
 
-         TestBed.configureTestingModule({declarations: [App, SomeComp, TestPipe]});
-         const fixture = TestBed.createComponent(App);
-         fixture.detectChanges();
+      @Pipe({
+        name: 'testPipe',
+      })
+      class TestPipe implements PipeTransform {
+        constructor(changeDetectorRef: ChangeDetectorRef) {
+          pipeChangeDetectorRef = changeDetectorRef;
+        }
 
-         fixture.componentInstance.displayValue = 1;
-         fixture.componentInstance.comp.displayValue = 1;
-         pipeChangeDetectorRef !.markForCheck();
-         fixture.detectChanges();
+        transform() {
+          return '';
+        }
+      }
 
-         expect(fixture.nativeElement.textContent).toContain('Outer value: "1"');
-         expect(fixture.nativeElement.textContent).toContain('Inner value: "0"');
-       });
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
 
+      fixture.componentInstance.displayValue = 1;
+      fixture.componentInstance.comp.displayValue = 1;
+      pipeChangeDetectorRef!.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toContain('Outer value: "1"');
+      expect(fixture.nativeElement.textContent).toContain('Inner value: "0"');
+    });
   });
 
   describe('pure pipe error handling', () => {
-
     it('should not re-invoke pure pipes if it fails initially', () => {
-
-      @Pipe({name: 'throwPipe', pure: true})
+      @Pipe({name: 'throwPipe'})
       class ThrowPipe implements PipeTransform {
-        transform(): never { throw new Error('ThrowPipeError'); }
+        transform(val: string): never {
+          throw new Error('ThrowPipeError');
+        }
       }
-      @Component({template: `{{val | throwPipe}}`})
+      @Component({
+        template: `{{ val() | throwPipe }}`,
+        imports: [ThrowPipe],
+      })
       class App {
-        val = 'anything';
+        val = signal('anything');
       }
 
-      const fixture =
-          TestBed.configureTestingModule({declarations: [App, ThrowPipe]}).createComponent(App);
+      const fixture = TestBed.createComponent(App);
 
       // first invocation
       expect(() => fixture.detectChanges()).toThrowError(/ThrowPipeError/);
@@ -605,10 +735,8 @@ describe('pipe', () => {
       fixture.detectChanges();
     });
 
-
     it('should display the last known result from a pure pipe when it throws', () => {
-
-      @Pipe({name: 'throwPipe', pure: true})
+      @Pipe({name: 'throwPipe'})
       class ThrowPipe implements PipeTransform {
         transform(value: string): string {
           if (value === 'KO') {
@@ -619,24 +747,24 @@ describe('pipe', () => {
         }
       }
 
-      @Component({template: `{{val | throwPipe}}`})
+      @Component({
+        template: `{{ val() | throwPipe }}`,
+        imports: [ThrowPipe],
+      })
       class App {
-        val = 'anything';
+        val = signal('anything');
       }
 
-      const fixture =
-          TestBed.configureTestingModule({declarations: [App, ThrowPipe]}).createComponent(App);
+      const fixture = TestBed.createComponent(App);
 
       // first invocation - no error thrown
       fixture.detectChanges();
       expect(fixture.nativeElement.textContent).toBe('anything');
 
-
       // second invocation when the error is thrown
-      fixture.componentInstance.val = 'KO';
+      fixture.componentInstance.val.set('KO');
       expect(() => fixture.detectChanges()).toThrowError(/ThrowPipeError/);
       expect(fixture.nativeElement.textContent).toBe('anything');
-
 
       // third invocation with no changes to input - should not thrown and preserve the last known
       // results
@@ -647,46 +775,195 @@ describe('pipe', () => {
     describe('pure pipe error handling with multiple arguments', () => {
       const args: string[] = new Array(10).fill(':0');
       for (let numberOfPipeArgs = 0; numberOfPipeArgs < args.length; numberOfPipeArgs++) {
-        it(`should not invoke ${numberOfPipeArgs} argument pure pipe second time if it throws unless input changes`,
-           () => {
-             // https://stackblitz.com/edit/angular-mbx2pg
-             const log: string[] = [];
-             @Pipe({name: 'throw', pure: true})
-             class ThrowPipe implements PipeTransform {
-               transform(): never {
-                 log.push('throw');
-                 throw new Error('ThrowPipeError');
-               }
-             }
-             @Component({template: `{{val | throw${args.slice(0, numberOfPipeArgs).join('')}}}`})
-             class App {
-               val = 'anything';
-             }
+        it(`should not invoke ${numberOfPipeArgs} argument pure pipe second time if it throws unless input changes`, () => {
+          // https://stackblitz.com/edit/angular-mbx2pg
+          const log: string[] = [];
+          @Pipe({name: 'throw'})
+          class ThrowPipe implements PipeTransform {
+            transform(_: string): never {
+              log.push('throw');
+              throw new Error('ThrowPipeError');
+            }
+          }
+          @Component({
+            template: `{{ val() | throw${args.slice(0, numberOfPipeArgs).join('')} }}`,
+            imports: [ThrowPipe],
+          })
+          class App {
+            val = signal('anything');
+          }
 
-             const fixture = TestBed.configureTestingModule({declarations: [App, ThrowPipe]})
-                                 .createComponent(App);
-             // First invocation of detect changes should throw.
-             expect(() => fixture.detectChanges()).toThrowError(/ThrowPipeError/);
-             expect(log).toEqual(['throw']);
-             // Second invocation should not throw as input to the `throw` pipe has not changed and
-             // the pipe is pure.
-             log.length = 0;
-             expect(() => fixture.detectChanges()).not.toThrow();
-             expect(log).toEqual([]);
-             fixture.componentInstance.val = 'change';
-             // First invocation of detect changes should throw because the input changed.
-             expect(() => fixture.detectChanges()).toThrowError(/ThrowPipeError/);
-             expect(log).toEqual(['throw']);
-             // Second invocation should not throw as input to the `throw` pipe has not changed and
-             // the pipe is pure.
-             log.length = 0;
-             expect(() => fixture.detectChanges()).not.toThrow();
-             expect(log).toEqual([]);
-           });
+          const fixture = TestBed.createComponent(App);
+          // First invocation of detect changes should throw.
+          expect(() => fixture.detectChanges()).toThrowError(/ThrowPipeError/);
+          expect(log).toEqual(['throw']);
+          // Second invocation should not throw as input to the `throw` pipe has not changed and
+          // the pipe is pure.
+          log.length = 0;
+          expect(() => fixture.detectChanges()).not.toThrow();
+          expect(log).toEqual([]);
+          fixture.componentInstance.val.set('change');
+          // First invocation of detect changes should throw because the input changed.
+          expect(() => fixture.detectChanges()).toThrowError(/ThrowPipeError/);
+          expect(log).toEqual(['throw']);
+          // Second invocation should not throw as input to the `throw` pipe has not changed and
+          // the pipe is pure.
+          log.length = 0;
+          expect(() => fixture.detectChanges()).not.toThrow();
+          expect(log).toEqual([]);
+        });
       }
     });
-
   });
 
+  [false, true].forEach((componentIsStandalone) => {
+    const expectedThrowRegex = new RegExp(
+      "The pipe 'testMissingPipe' could not be found in the 'TestComponent' component." +
+        (componentIsStandalone
+          ? " Verify that it is included in the '@Component.imports' of this component"
+          : ' Verify that it is declared or imported in this module'),
+    );
 
+    describe(`missing pipe detection logic (inside ${
+      componentIsStandalone ? '' : 'non-'
+    }standalone component)`, () => {
+      it(`should throw an error if a pipe is not found in a component`, () => {
+        @Component({
+          template: '{{ 1 | testMissingPipe }}',
+          standalone: componentIsStandalone,
+        })
+        class TestComponent {}
+
+        if (!componentIsStandalone) {
+          TestBed.configureTestingModule({declarations: [TestComponent]});
+        }
+
+        expect(() => {
+          const fixture = TestBed.createComponent(TestComponent);
+          fixture.detectChanges();
+        }).toThrowError(expectedThrowRegex);
+      });
+
+      it('should throw an error if a pipe is not found inside an inline template', () => {
+        @Component({
+          template: ` <ng-container *ngIf="true">
+            {{ value | testMissingPipe }}
+          </ng-container>`,
+          standalone: componentIsStandalone,
+          ...(componentIsStandalone ? {imports: [CommonModule]} : {}),
+        })
+        class TestComponent {
+          value: string = 'test';
+        }
+
+        if (!componentIsStandalone) {
+          TestBed.configureTestingModule({declarations: [TestComponent]});
+        }
+
+        expect(() => {
+          const fixture = TestBed.createComponent(TestComponent);
+          fixture.detectChanges();
+        }).toThrowError(expectedThrowRegex);
+      });
+
+      it('should throw an error if a pipe is not found inside a projected content', () => {
+        @Component({
+          selector: 'app-test-child',
+          template: '<ng-content></ng-content>',
+          standalone: componentIsStandalone,
+        })
+        class TestChildComponent {}
+
+        @Component({
+          template: ` <app-test-child>
+            {{ value | testMissingPipe }}
+          </app-test-child>`,
+          standalone: componentIsStandalone,
+          ...(componentIsStandalone ? {imports: [TestChildComponent]} : {}),
+        })
+        class TestComponent {
+          value: string = 'test';
+        }
+
+        if (!componentIsStandalone) {
+          TestBed.configureTestingModule({declarations: [TestComponent, TestChildComponent]});
+        }
+
+        expect(() => {
+          const fixture = TestBed.createComponent(TestComponent);
+          fixture.detectChanges();
+        }).toThrowError(expectedThrowRegex);
+      });
+
+      it('should throw an error if a pipe is not found inside a projected content in an inline template', () => {
+        @Component({
+          selector: 'app-test-child',
+          template: '<ng-content></ng-content>',
+          standalone: componentIsStandalone,
+        })
+        class TestChildComponent {}
+
+        @Component({
+          template: ` <app-test-child>
+            <ng-container *ngIf="true">
+              {{ value | testMissingPipe }}
+            </ng-container>
+          </app-test-child>`,
+          standalone: componentIsStandalone,
+          ...(componentIsStandalone ? {imports: [TestChildComponent, CommonModule]} : {}),
+        })
+        class TestComponent {
+          value: string = 'test';
+        }
+
+        if (!componentIsStandalone) {
+          TestBed.configureTestingModule({declarations: [TestComponent, TestChildComponent]});
+        }
+
+        expect(() => {
+          const fixture = TestBed.createComponent(TestComponent);
+          fixture.detectChanges();
+        }).toThrowError(expectedThrowRegex);
+      });
+
+      it('should throw an error if a pipe is not found in a property binding', () => {
+        @Component({
+          template: '<div [title]="value | testMissingPipe"></div>',
+          standalone: componentIsStandalone,
+        })
+        class TestComponent {
+          value: string = 'test';
+        }
+
+        if (!componentIsStandalone) {
+          TestBed.configureTestingModule({declarations: [TestComponent]});
+        }
+
+        expect(() => {
+          const fixture = TestBed.createComponent(TestComponent);
+          fixture.detectChanges();
+        }).toThrowError(expectedThrowRegex);
+      });
+
+      it('should throw an error if a pipe is not found inside a structural directive input', () => {
+        @Component({
+          template: '<div *ngIf="isVisible | testMissingPipe"></div>',
+          standalone: componentIsStandalone,
+          ...(componentIsStandalone ? {imports: [CommonModule]} : {}),
+        })
+        class TestComponent {
+          isVisible: boolean = true;
+        }
+
+        if (!componentIsStandalone) {
+          TestBed.configureTestingModule({declarations: [TestComponent]});
+        }
+
+        expect(() => {
+          const fixture = TestBed.createComponent(TestComponent);
+          fixture.detectChanges();
+        }).toThrowError(expectedThrowRegex);
+      });
+    });
+  });
 });

@@ -1,18 +1,17 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 import {BLOCK_MARKER} from './constants';
-import {MessageId, ParsedMessage, TargetMessage, parseMessage} from './messages';
-
+import {MessageId, MessageMetadata, ParsedMessage, parseMessage, TargetMessage} from './messages';
 
 /**
  * A translation message that has been processed to extract the message parts and placeholders.
  */
-export interface ParsedTranslation {
+export interface ParsedTranslation extends MessageMetadata {
   messageParts: TemplateStringsArray;
   placeholderNames: string[];
 }
@@ -23,14 +22,18 @@ export interface ParsedTranslation {
 export type ParsedTranslations = Record<MessageId, ParsedTranslation>;
 
 export class MissingTranslationError extends Error {
-  private readonly type = 'MissingTranslationError';
+  readonly type = 'MissingTranslationError';
   constructor(readonly parsedMessage: ParsedMessage) {
     super(`No translation found for ${describeMessage(parsedMessage)}.`);
   }
 }
 
-export function isMissingTranslationError(e: any): e is MissingTranslationError {
-  return e.type === 'MissingTranslationError';
+export function isMissingTranslationError(e: unknown): e is MissingTranslationError {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as MissingTranslationError).type === 'MissingTranslationError'
+  );
 }
 
 /**
@@ -50,28 +53,36 @@ export function isMissingTranslationError(e: any): e is MissingTranslationError 
  * error is thrown.
  */
 export function translate(
-    translations: Record<string, ParsedTranslation>, messageParts: TemplateStringsArray,
-    substitutions: readonly any[]): [TemplateStringsArray, readonly any[]] {
+  translations: Record<string, ParsedTranslation>,
+  messageParts: TemplateStringsArray,
+  substitutions: readonly unknown[],
+): [TemplateStringsArray, readonly unknown[]] {
   const message = parseMessage(messageParts, substitutions);
   // Look up the translation using the messageId, and then the legacyId if available.
-  let translation = translations[message.messageId];
+  let translation = translations[message.id];
   // If the messageId did not match a translation, try matching the legacy ids instead
-  for (let i = 0; i < message.legacyIds.length && translation === undefined; i++) {
-    translation = translations[message.legacyIds[i]];
+  if (message.legacyIds !== undefined) {
+    for (let i = 0; i < message.legacyIds.length && translation === undefined; i++) {
+      translation = translations[message.legacyIds[i]];
+    }
   }
   if (translation === undefined) {
     throw new MissingTranslationError(message);
   }
   return [
-    translation.messageParts, translation.placeholderNames.map(placeholder => {
-      if (message.substitutions.hasOwnProperty(placeholder)) {
+    translation.messageParts,
+    translation.placeholderNames.map((placeholder) => {
+      if (Object.hasOwn(message.substitutions, placeholder)) {
         return message.substitutions[placeholder];
       } else {
         throw new Error(
-            `There is a placeholder name mismatch with the translation provided for the message ${describeMessage(message)}.\n` +
-            `The translation contains a placeholder with name ${placeholder}, which does not exist in the message.`);
+          `There is a placeholder name mismatch with the translation provided for the message ${describeMessage(
+            message,
+          )}.\n` +
+            `The translation contains a placeholder with name ${placeholder}, which does not exist in the message.`,
+        );
       }
-    })
+    }),
   ];
 }
 
@@ -83,17 +94,23 @@ export function translate(
  *
  * @param message the message to be parsed.
  */
-export function parseTranslation(message: TargetMessage): ParsedTranslation {
-  const parts = message.split(/{\$([^}]*)}/);
+export function parseTranslation(messageString: TargetMessage): ParsedTranslation {
+  messageString = messageString.replace(/\uFFFD/g, '');
+  const parts = messageString.split(/{\$([^}]*)}/);
   const messageParts = [parts[0]];
   const placeholderNames: string[] = [];
   for (let i = 1; i < parts.length - 1; i += 2) {
     placeholderNames.push(parts[i]);
     messageParts.push(`${parts[i + 1]}`);
   }
-  const rawMessageParts =
-      messageParts.map(part => part.charAt(0) === BLOCK_MARKER ? '\\' + part : part);
-  return {messageParts: makeTemplateObject(messageParts, rawMessageParts), placeholderNames};
+  const rawMessageParts = messageParts.map((part) =>
+    part.charAt(0) === BLOCK_MARKER ? '\\' + part : part,
+  );
+  return {
+    text: messageString,
+    messageParts: makeTemplateObject(messageParts, rawMessageParts),
+    placeholderNames,
+  };
 }
 
 /**
@@ -103,8 +120,19 @@ export function parseTranslation(message: TargetMessage): ParsedTranslation {
  * @param placeholderNames The names of the placeholders to intersperse between the `messageParts`.
  */
 export function makeParsedTranslation(
-    messageParts: string[], placeholderNames: string[] = []): ParsedTranslation {
-  return {messageParts: makeTemplateObject(messageParts, messageParts), placeholderNames};
+  messageParts: string[],
+  placeholderNames: string[] = [],
+): ParsedTranslation {
+  messageParts = messageParts.map((part) => part.replace(/\uFFFD/g, ''));
+  let messageString = messageParts[0];
+  for (let i = 0; i < placeholderNames.length; i++) {
+    messageString += `{$${placeholderNames[i]}}${messageParts[i + 1]}`;
+  }
+  return {
+    text: messageString,
+    messageParts: makeTemplateObject(messageParts, messageParts),
+    placeholderNames,
+  };
 }
 
 /**
@@ -115,11 +143,14 @@ export function makeParsedTranslation(
  */
 export function makeTemplateObject(cooked: string[], raw: string[]): TemplateStringsArray {
   Object.defineProperty(cooked, 'raw', {value: raw});
-  return cooked as any;
+  return cooked as unknown as TemplateStringsArray;
 }
-
 
 function describeMessage(message: ParsedMessage): string {
   const meaningString = message.meaning && ` - "${message.meaning}"`;
-  return `"${message.messageId}" ("${message.messageString}"${meaningString})`;
+  const legacy =
+    message.legacyIds && message.legacyIds.length > 0
+      ? ` [${message.legacyIds.map((l) => `"${l}"`).join(', ')}]`
+      : '';
+  return `"${message.id}"${legacy} ("${message.text}"${meaningString})`;
 }

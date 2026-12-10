@@ -4,7 +4,12 @@
 /bazel-out
 /integration/bazel/bazel-*
 *.log
-node_modules
+node_modules/
+modules/ssr-benchmarks/node_modules/
+/ngp-vscode-ng-language-service/dist/
+/ngp-vscode-ng-language-service/syntaxes/*.json
+/.vscode-test/
+/.vscode-test-user-data/
 
 # Include when developing application packages.
 pubspec.lock
@@ -15,10 +20,9 @@ pubspec.lock
 !.devcontainer/recommended-devcontainer.json
 !.devcontainer/recommended-Dockerfile
 .settings/
-.vscode/launch.json
 .vscode/settings.json
-.vscode/tasks.json
 *.swo
+*.swp
 modules/.settings
 modules/.vscode
 .vimrc
@@ -40,5 +44,23 @@ yarn-error.log
 # User specific bazel settings
 .bazelrc.user
 
+# User specific ng-dev settings
+.ng-dev.user*
+
 .notes.md
 baseline.json
+
+# Ignore .history for the xyz.local-history VSCode extension
+.history
+
+# Husky
+.husky/_
+
+# Ignore cache created with the Angular CLI.
+.angular/
+
+# pnpm store
+.pnpm-store
+
+# Cargo target directory
+target/

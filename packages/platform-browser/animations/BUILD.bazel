@@ -1,10 +1,10 @@
-load("//tools:defaults.bzl", "ng_module")
+load("//tools:defaults.bzl", "ng_project", "tsec_test")
 
 package(default_visibility = ["//visibility:public"])
 
 exports_files(["package.json"])
 
-ng_module(
+ng_project(
     name = "animations",
     srcs = glob(
         [
@@ -19,4 +19,18 @@ ng_module(
         "//packages/core",
         "//packages/platform-browser",
     ],
+)
+
+tsec_test(
+    name = "tsec_test",
+    target = ":animations",
+    tsconfig = "//packages:tsconfig_build",
+)
+
+filegroup(
+    name = "files_for_docgen",
+    srcs = glob([
+        "*.ts",
+        "src/**/*.ts",
+    ]) + ["PACKAGE.md"],
 )

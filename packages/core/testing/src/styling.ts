@@ -1,17 +1,17 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
 /**
-  * Returns element classes in form of a stable (sorted) string.
-  *
-  * @param element HTML Element.
-  * @returns Returns element classes in form of a stable (sorted) string.
-  */
+ * Returns element classes in form of a stable (sorted) string.
+ *
+ * @param element HTML Element.
+ * @returns Returns element classes in form of a stable (sorted) string.
+ */
 export function getSortedClassName(element: Element): string {
   const names: string[] = Object.keys(getElementClasses(element));
   names.sort();
@@ -47,7 +47,7 @@ export function getSortedStyle(element: Element): string {
   const names: string[] = Object.keys(styles);
   names.sort();
   let sorted = '';
-  names.forEach(key => {
+  names.forEach((key) => {
     const value = styles[key];
     if (value != null && value !== '') {
       if (sorted !== '') sorted += ' ';
@@ -75,7 +75,6 @@ export function getElementStyles(element: Element): {[key: string]: string} {
       const key = style.item(i);
       const value = style.getPropertyValue(key);
       if (value !== '') {
-        // Workaround for IE not clearing properties, instead it just sets them to blank value.
         styles[key] = value;
       }
     }

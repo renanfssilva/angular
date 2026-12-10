@@ -1,53 +1,79 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {assertDataInRange, assertDefined, assertEqual} from '../../util/assert';
-import {assertFirstCreatePass, assertHasParent} from '../assert';
-import {attachPatchData} from '../context_discovery';
-import {registerPostOrderHooks} from '../hooks';
-import {TAttributes, TElementNode, TNode, TNodeType, hasClassInput, hasStyleInput} from '../interfaces/node';
-import {RElement} from '../interfaces/renderer';
-import {isContentQueryHost, isDirectiveHost} from '../interfaces/type_checks';
-import {HEADER_OFFSET, LView, RENDERER, TVIEW, TView, T_HOST} from '../interfaces/view';
-import {assertNodeType} from '../node_assert';
-import {appendChild, writeDirectClass, writeDirectStyle} from '../node_manipulation';
-import {decreaseElementDepthCount, getBindingIndex, getElementDepthCount, getIsParent, getLView, getNamespace, getPreviousOrParentTNode, getTView, increaseElementDepthCount, setIsNotParent, setPreviousOrParentTNode} from '../state';
-import {computeStaticStyling} from '../styling/static_styling';
-import {setUpAttributes} from '../util/attrs_utils';
-import {getConstant} from '../util/view_utils';
+import {RuntimeError, RuntimeErrorCode} from '../../errors';
+import {
+  describeDomNode,
+  invalidSkipHydrationHost,
+  validateMatchingNode,
+  validateNodeExists,
+} from '../../hydration/error_handling';
+import {getNextSibling} from '../../util/dom';
+import {locateNextRNode} from '../../hydration/node_lookup_utils';
+import {
+  hasSkipHydrationAttrOnRElement,
+  hasSkipHydrationAttrOnTNode,
+} from '../../hydration/skip_hydration';
+import {
+  canHydrateNode,
+  getSerializedContainerViews,
+  markRNodeAsClaimedByHydration,
+  markRNodeAsSkippedByHydration,
+  setSegmentHead,
+} from '../../hydration/utils';
+import {getComponentName} from '../../internal/get_closest_component_name';
+import {assertDefined} from '../../util/assert';
+import {assertTNodeCreationIndex} from '../assert';
+import {clearElementContents, createElementNode} from '../dom_node_manipulation';
+import {ComponentDef} from '../interfaces/definition';
+import {hasClassInput, hasStyleInput, TElementNode, TNode, TNodeType} from '../interfaces/node';
+import {RElement} from '../interfaces/renderer_dom';
+import {isComponentHost, isDirectiveHost} from '../interfaces/type_checks';
+import {
+  DECLARATION_COMPONENT_VIEW,
+  ENVIRONMENT,
+  HEADER_OFFSET,
+  HOST,
+  HYDRATION,
+  LView,
+  RENDERER,
+  TVIEW,
+  TView,
+} from '../interfaces/view';
+import {assertTNodeType} from '../node_assert';
+import {executeContentQueries} from '../queries/query_execution';
+import {
+  decreaseElementDepthCount,
+  enterSkipHydrationBlock,
+  getBindingsEnabled,
+  getCurrentTNode,
+  getLView,
+  getNamespace,
+  getTView,
+  isSkipHydrationRootTNode,
+  lastNodeWasCreated,
+  leaveSkipHydrationBlock,
+} from '../state';
+import {
+  directiveHostEndFirstCreatePass,
+  directiveHostFirstCreatePass,
+  domOnlyFirstCreatePass,
+} from '../view/elements';
+
+import {validateElementIsKnown} from './element_validation';
 import {setDirectiveInputsWhichShadowsStyling} from './property';
-import {createDirectivesInstances, elementCreate, executeContentQueries, getOrCreateTNode, matchingSchemas, resolveDirectives, saveResolvedLocalsInData} from './shared';
-
-
-function elementStartFirstCreatePass(
-    index: number, tView: TView, lView: LView, native: RElement, name: string,
-    attrsIndex?: number | null, localRefsIndex?: number): TElementNode {
-  ngDevMode && assertFirstCreatePass(tView);
-  ngDevMode && ngDevMode.firstCreatePass++;
-
-  const tViewConsts = tView.consts;
-  const attrs = getConstant<TAttributes>(tViewConsts, attrsIndex);
-  const tNode = getOrCreateTNode(tView, lView[T_HOST], index, TNodeType.Element, name, attrs);
-
-  const hasDirectives =
-      resolveDirectives(tView, lView, tNode, getConstant<string[]>(tViewConsts, localRefsIndex));
-  ngDevMode && warnAboutUnknownElement(tView, lView, native, tNode, hasDirectives);
-
-  if (tNode.mergedAttrs !== null) {
-    computeStaticStyling(tNode, tNode.mergedAttrs);
-  }
-
-  if (tView.queries !== null) {
-    tView.queries.elementStart(tView, tNode);
-  }
-
-  return tNode;
-}
+import {
+  createDirectivesInstances,
+  elementLikeEndShared,
+  elementLikeStartShared,
+  findDirectiveDefMatches,
+  saveResolvedLocalsInData,
+} from './shared';
 
 /**
  * Create DOM element. The instruction must later be followed by `elementEnd()` call.
@@ -56,6 +82,7 @@ function elementStartFirstCreatePass(
  * @param name Name of the DOM Node
  * @param attrsIndex Index of the element's attributes in the `consts` array.
  * @param localRefsIndex Index of the element's local references in the `consts` array.
+ * @returns This function returns itself so that it may be chained.
  *
  * Attributes and localRefs are passed as an array of strings where elements with an even index
  * hold an attribute name and elements with an odd index hold an attribute value, ex.:
@@ -64,95 +91,116 @@ function elementStartFirstCreatePass(
  * @codeGenApi
  */
 export function ɵɵelementStart(
-    index: number, name: string, attrsIndex?: number | null, localRefsIndex?: number): void {
+  index: number,
+  name: string,
+  attrsIndex?: number | null,
+  localRefsIndex?: number,
+): typeof ɵɵelementStart {
   const lView = getLView();
-  const tView = getTView();
-  const adjustedIndex = HEADER_OFFSET + index;
 
-  ngDevMode && assertEqual(
-                   getBindingIndex(), tView.bindingStartIndex,
-                   'elements should be created before any bindings');
-  ngDevMode && ngDevMode.rendererCreateElement++;
-  ngDevMode && assertDataInRange(lView, adjustedIndex);
+  ngDevMode && assertTNodeCreationIndex(lView, index);
 
-  const renderer = lView[RENDERER];
-  const native = lView[adjustedIndex] = elementCreate(name, renderer, getNamespace());
+  const tView = lView[TVIEW];
+  const adjustedIndex = index + HEADER_OFFSET;
+  const tNode = tView.firstCreatePass
+    ? directiveHostFirstCreatePass(
+        adjustedIndex,
+        lView,
+        TNodeType.Element,
+        name,
+        findDirectiveDefMatches,
+        getBindingsEnabled(),
+        attrsIndex,
+        localRefsIndex,
+      )
+    : (tView.data[adjustedIndex] as TElementNode);
 
-  const tNode = tView.firstCreatePass ?
-      elementStartFirstCreatePass(index, tView, lView, native, name, attrsIndex, localRefsIndex) :
-      tView.data[adjustedIndex] as TElementNode;
-  setPreviousOrParentTNode(tNode, true);
+  // If the node is a component host and we have a tracing service, we need to wrap the init logic.
+  if (isComponentHost(tNode)) {
+    const tracingService = lView[ENVIRONMENT].tracingService;
 
-  const mergedAttrs = tNode.mergedAttrs;
-  if (mergedAttrs !== null) {
-    setUpAttributes(renderer, native, mergedAttrs);
+    if (tracingService && tracingService.componentCreate) {
+      const def = tView.data[tNode.directiveStart + tNode.componentOffset] as ComponentDef<{}>;
+
+      return tracingService.componentCreate(getComponentName(def), () => {
+        initializeElement(index, name, lView, tNode, localRefsIndex);
+        return ɵɵelementStart;
+      });
+    }
   }
-  const classes = tNode.classes;
-  if (classes !== null) {
-    writeDirectClass(renderer, native, classes);
-  }
-  const styles = tNode.styles;
-  if (styles !== null) {
-    writeDirectStyle(renderer, native, styles);
-  }
 
-  appendChild(tView, lView, native, tNode);
+  initializeElement(index, name, lView, tNode, localRefsIndex);
+  return ɵɵelementStart;
+}
 
-  // any immediate children of a component or template container must be pre-emptively
-  // monkey-patched with the component view data so that the element can be inspected
-  // later on using any element discovery utility methods (see `element_discovery.ts`)
-  if (getElementDepthCount() === 0) {
-    attachPatchData(native, lView);
-  }
-  increaseElementDepthCount();
-
+function initializeElement(
+  index: number,
+  name: string,
+  lView: LView,
+  tNode: TElementNode,
+  localRefsIndex: number | undefined,
+) {
+  elementLikeStartShared(tNode, lView, index, name, _locateOrCreateElementNode);
 
   if (isDirectiveHost(tNode)) {
+    const tView = lView[TVIEW];
     createDirectivesInstances(tView, lView, tNode);
     executeContentQueries(tView, tNode, lView);
   }
-  if (localRefsIndex !== null) {
+
+  if (localRefsIndex != null) {
     saveResolvedLocalsInData(lView, tNode);
+  }
+
+  if (ngDevMode && lView[TVIEW].firstCreatePass) {
+    validateElementIsKnown(lView, tNode);
   }
 }
 
 /**
  * Mark the end of the element.
+ * @returns This function returns itself so that it may be chained.
  *
  * @codeGenApi
  */
-export function ɵɵelementEnd(): void {
-  let previousOrParentTNode = getPreviousOrParentTNode();
-  ngDevMode && assertDefined(previousOrParentTNode, 'No parent node to close.');
-  if (getIsParent()) {
-    setIsNotParent();
-  } else {
-    ngDevMode && assertHasParent(getPreviousOrParentTNode());
-    previousOrParentTNode = previousOrParentTNode.parent !;
-    setPreviousOrParentTNode(previousOrParentTNode, false);
+export function ɵɵelementEnd(): typeof ɵɵelementEnd {
+  const tView = getTView();
+  const initialTNode = getCurrentTNode()!;
+  ngDevMode && assertDefined(initialTNode, 'No parent node to close.');
+
+  const currentTNode = elementLikeEndShared(initialTNode);
+  ngDevMode && assertTNodeType(currentTNode, TNodeType.AnyRNode);
+
+  if (tView.firstCreatePass) {
+    directiveHostEndFirstCreatePass(tView, currentTNode);
   }
 
-  const tNode = previousOrParentTNode;
-  ngDevMode && assertNodeType(tNode, TNodeType.Element);
-
+  if (isSkipHydrationRootTNode(currentTNode)) {
+    leaveSkipHydrationBlock();
+  }
 
   decreaseElementDepthCount();
 
-  const tView = getTView();
-  if (tView.firstCreatePass) {
-    registerPostOrderHooks(tView, previousOrParentTNode);
-    if (isContentQueryHost(previousOrParentTNode)) {
-      tView.queries !.elementEnd(previousOrParentTNode);
-    }
+  if (currentTNode.classesWithoutHost != null && hasClassInput(currentTNode)) {
+    setDirectiveInputsWhichShadowsStyling(
+      tView,
+      currentTNode,
+      getLView(),
+      currentTNode.classesWithoutHost,
+      true,
+    );
   }
 
-  if (tNode.classes !== null && hasClassInput(tNode)) {
-    setDirectiveInputsWhichShadowsStyling(tView, tNode, getLView(), tNode.classes, true);
+  if (currentTNode.stylesWithoutHost != null && hasStyleInput(currentTNode)) {
+    setDirectiveInputsWhichShadowsStyling(
+      tView,
+      currentTNode,
+      getLView(),
+      currentTNode.stylesWithoutHost,
+      false,
+    );
   }
-
-  if (tNode.styles !== null && hasStyleInput(tNode)) {
-    setDirectiveInputsWhichShadowsStyling(tView, tNode, getLView(), tNode.styles, false);
-  }
+  return ɵɵelementEnd;
 }
 
 /**
@@ -162,52 +210,216 @@ export function ɵɵelementEnd(): void {
  * @param name Name of the DOM Node
  * @param attrsIndex Index of the element's attributes in the `consts` array.
  * @param localRefsIndex Index of the element's local references in the `consts` array.
+ * @returns This function returns itself so that it may be chained.
  *
  * @codeGenApi
  */
 export function ɵɵelement(
-    index: number, name: string, attrsIndex?: number | null, localRefsIndex?: number): void {
+  index: number,
+  name: string,
+  attrsIndex?: number | null,
+  localRefsIndex?: number,
+): typeof ɵɵelement {
   ɵɵelementStart(index, name, attrsIndex, localRefsIndex);
   ɵɵelementEnd();
+  return ɵɵelement;
 }
 
-function warnAboutUnknownElement(
-    tView: TView, lView: LView, element: RElement, tNode: TNode, hasDirectives: boolean): void {
-  const schemas = tView.schemas;
+/**
+ * Create DOM element that cannot have any directives.
+ *
+ * @param index Index of the element in the LView array
+ * @param name Name of the DOM Node
+ * @param attrsIndex Index of the element's attributes in the `consts` array.
+ * @param localRefsIndex Index of the element's local references in the `consts` array.
+ * @returns This function returns itself so that it may be chained.
+ *
+ * @codeGenApi
+ */
+export function ɵɵdomElementStart(
+  index: number,
+  name: string,
+  attrsIndex?: number | null,
+  localRefsIndex?: number,
+): typeof ɵɵdomElementStart {
+  const lView = getLView();
 
-  // If `schemas` is set to `null`, that's an indication that this Component was compiled in AOT
-  // mode where this check happens at compile time. In JIT mode, `schemas` is always present and
-  // defined as an array (as an empty array in case `schemas` field is not defined) and we should
-  // execute the check below.
-  if (schemas === null) return;
+  ngDevMode && assertTNodeCreationIndex(lView, index);
 
-  const tagName = tNode.tagName;
+  const tView = lView[TVIEW];
+  const adjustedIndex = index + HEADER_OFFSET;
+  const tNode = tView.firstCreatePass
+    ? domOnlyFirstCreatePass(
+        adjustedIndex,
+        tView,
+        TNodeType.Element,
+        name,
+        attrsIndex,
+        localRefsIndex,
+      )
+    : (tView.data[adjustedIndex] as TElementNode);
 
-  // If the element matches any directive, it's considered as valid.
-  if (!hasDirectives && tagName !== null) {
-    // The element is unknown if it's an instance of HTMLUnknownElement or it isn't registered
-    // as a custom element. Note that unknown elements with a dash in their name won't be instances
-    // of HTMLUnknownElement in browsers that support web components.
-    const isUnknown =
-        // Note that we can't check for `typeof HTMLUnknownElement === 'function'`,
-        // because while most browsers return 'function', IE returns 'object'.
-        (typeof HTMLUnknownElement !== 'undefined' && HTMLUnknownElement &&
-         element instanceof HTMLUnknownElement) ||
-        (typeof customElements !== 'undefined' && tagName.indexOf('-') > -1 &&
-         !customElements.get(tagName));
+  elementLikeStartShared(tNode, lView, index, name, _locateOrCreateElementNode);
 
-    if (isUnknown && !matchingSchemas(tView, lView, tagName)) {
-      let warning = `'${tagName}' is not a known element:\n`;
-      warning +=
-          `1. If '${tagName}' is an Angular component, then verify that it is part of this module.\n`;
-      if (tagName && tagName.indexOf('-') > -1) {
-        warning +=
-            `2. If '${tagName}' is a Web Component then add 'CUSTOM_ELEMENTS_SCHEMA' to the '@NgModule.schemas' of this component to suppress this message.`;
-      } else {
-        warning +=
-            `2. To allow any element add 'NO_ERRORS_SCHEMA' to the '@NgModule.schemas' of this component.`;
+  if (localRefsIndex != null) {
+    saveResolvedLocalsInData(lView, tNode);
+  }
+
+  if (ngDevMode && lView[TVIEW].firstCreatePass) {
+    validateElementIsKnown(lView, tNode);
+  }
+
+  return ɵɵdomElementStart;
+}
+
+/**
+ * Mark the end of the directiveless element.
+ * @returns This function returns itself so that it may be chained.
+ *
+ * @codeGenApi
+ */
+export function ɵɵdomElementEnd(): typeof ɵɵdomElementEnd {
+  const initialTNode = getCurrentTNode()!;
+  ngDevMode && assertDefined(initialTNode, 'No parent node to close.');
+
+  const currentTNode = elementLikeEndShared(initialTNode);
+  ngDevMode && assertTNodeType(currentTNode, TNodeType.AnyRNode);
+
+  if (isSkipHydrationRootTNode(currentTNode)) {
+    leaveSkipHydrationBlock();
+  }
+
+  decreaseElementDepthCount();
+
+  return ɵɵdomElementEnd;
+}
+
+/**
+ * Creates an empty element using {@link domElementStart} and {@link domElementEnd}
+ *
+ * @param index Index of the element in the data array
+ * @param name Name of the DOM Node
+ * @param attrsIndex Index of the element's attributes in the `consts` array.
+ * @param localRefsIndex Index of the element's local references in the `consts` array.
+ * @returns This function returns itself so that it may be chained.
+ *
+ * @codeGenApi
+ */
+export function ɵɵdomElement(
+  index: number,
+  name: string,
+  attrsIndex?: number | null,
+  localRefsIndex?: number,
+): typeof ɵɵdomElement {
+  ɵɵdomElementStart(index, name, attrsIndex, localRefsIndex);
+  ɵɵdomElementEnd();
+  return ɵɵdomElement;
+}
+
+let _locateOrCreateElementNode: typeof locateOrCreateElementNodeImpl = (
+  tView: TView,
+  lView: LView,
+  tNode: TNode,
+  name: string,
+  index: number,
+) => {
+  lastNodeWasCreated(true);
+  return createElementNode(lView[RENDERER], name, getNamespace());
+};
+
+/**
+ * Enables hydration code path (to lookup existing elements in DOM)
+ * in addition to the regular creation mode of element nodes.
+ */
+function locateOrCreateElementNodeImpl(
+  tView: TView,
+  lView: LView,
+  tNode: TNode,
+  name: string,
+  index: number,
+): RElement {
+  const isNodeCreationMode = !canHydrateNode(lView, tNode);
+  lastNodeWasCreated(isNodeCreationMode);
+
+  // Regular creation mode.
+  if (isNodeCreationMode) {
+    return createElementNode(lView[RENDERER], name, getNamespace());
+  }
+
+  // Hydration mode, looking up an existing element in DOM.
+  const hydrationInfo = lView[HYDRATION]!;
+  const native = locateNextRNode<RElement>(hydrationInfo, tView, lView, tNode)!;
+  ngDevMode && validateMatchingNode(native, Node.ELEMENT_NODE, name, lView, tNode);
+  ngDevMode && markRNodeAsClaimedByHydration(native);
+
+  // This element might also be an anchor of a view container.
+  if (getSerializedContainerViews(hydrationInfo, index)) {
+    // Important note: this element acts as an anchor, but it's **not** a part
+    // of the embedded view, so we start the segment **after** this element, taking
+    // a reference to the next sibling. For example, the following template:
+    // `<div #vcrTarget>` is represented in the DOM as `<div></div>...<!--container-->`,
+    // so while processing a `<div>` instruction, point to the next sibling as a
+    // start of a segment.
+    const segmentHead = getNextSibling(native as unknown as Node);
+    ngDevMode && validateNodeExists(segmentHead, lView, tNode);
+    setSegmentHead(hydrationInfo, index, segmentHead);
+  }
+
+  if (hydrationInfo) {
+    // `validateMatchingNode` above would normally catch a missing node too, but it's dev-mode
+    // only. Guard against it here so production throws a coded RuntimeError instead of a raw
+    // TypeError when dereferencing `native` below.
+    if (native == null) {
+      throw new RuntimeError(
+        RuntimeErrorCode.HYDRATION_MISSING_NODE,
+        // Wrapped in an IIFE so the `host` lookup below is dev-mode only too, not just the
+        // message strings, and gets tree-shaken from production builds along with them.
+        ngDevMode &&
+          (() => {
+            // Embedded views don't have their own host, so use the declaring component's host.
+            const host = lView[HOST] ?? lView[DECLARATION_COMPONENT_VIEW]?.[HOST];
+            return host
+              ? `During hydration Angular expected a "<${name}>" element inside <${host.tagName.toLowerCase()}>, but no matching DOM node was found. This usually means the client-rendered DOM no longer matches the server-rendered HTML.`
+              : `During hydration Angular expected a "<${name}>" element at this location, but no matching DOM node was found. This usually means the client-rendered DOM no longer matches the server-rendered HTML.`;
+          })(),
+      );
+    }
+
+    // `hasSkipHydrationAttrOnRElement` below calls `.hasAttribute`, which needs `native` to be
+    // an Element. `validateMatchingNode` above would normally catch a wrong node type, but it's
+    // dev-mode only. Guard against it here too, cheaply, so production throws a coded
+    // RuntimeError instead of a raw TypeError.
+    if ((native as unknown as Node).nodeType !== Node.ELEMENT_NODE) {
+      throw new RuntimeError(
+        RuntimeErrorCode.HYDRATION_NODE_MISMATCH,
+        ngDevMode &&
+          `During hydration Angular expected an element at this location, but found a ${describeDomNode(native as unknown as Node)} node instead.`,
+      );
+    }
+
+    // Checks if the skip hydration attribute is present during hydration so we know to
+    // skip attempting to hydrate this block. We check both TNode and RElement for an
+    // attribute: the RElement case is needed for i18n cases, when we add it to host
+    // elements during the annotation phase (after all internal data structures are setup).
+    if (hasSkipHydrationAttrOnTNode(tNode) || hasSkipHydrationAttrOnRElement(native)) {
+      if (isComponentHost(tNode)) {
+        enterSkipHydrationBlock(tNode);
+
+        // Since this isn't hydratable, we need to empty the node
+        // so there's no duplicate content after render
+        clearElementContents(native);
+
+        ngDevMode && markRNodeAsSkippedByHydration(native);
+      } else if (ngDevMode) {
+        // If this is not a component host, throw an error.
+        // Hydration can be skipped on per-component basis only.
+        throw invalidSkipHydrationHost(native);
       }
-      console.warn(warning);
     }
   }
+  return native;
+}
+
+export function enableLocateOrCreateElementNodeImpl() {
+  _locateOrCreateElementNode = locateOrCreateElementNodeImpl;
 }

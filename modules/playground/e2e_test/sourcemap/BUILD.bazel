@@ -4,8 +4,13 @@ example_test(
     name = "sourcemap",
     srcs = glob(["**/*.ts"]),
     data = [
-        "//modules/playground/src/sourcemap",
-        "//modules/playground/src/sourcemap:index.ts",
+        "//modules:node_modules/source-map",
+        "//modules/playground/src/sourcemap:assets",
     ],
+    # Source-Map is using WASM and cannot be bundled for specs.
+    external = ["source-map"],
     server = "//modules/playground/src/sourcemap:devserver",
+    deps = [
+        "//modules:node_modules/source-map",
+    ],
 )

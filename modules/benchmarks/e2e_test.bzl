@@ -1,4 +1,4 @@
-load("//tools:defaults.bzl", "protractor_web_test_suite")
+load("//tools:defaults.bzl", "webdriver_test")
 
 """
   Macro that can be used to define a e2e test in `modules/benchmarks`. Targets created through
@@ -6,10 +6,9 @@ load("//tools:defaults.bzl", "protractor_web_test_suite")
   with `@angular/benchpress`.
 """
 
-def e2e_test(name, server, **kwargs):
-    protractor_web_test_suite(
+def e2e_test(name, deps = [], server = None):
+    webdriver_test(
         name = name,
-        on_prepare = "//modules/benchmarks:start-server.js",
+        deps = deps,
         server = server,
-        **kwargs
     )

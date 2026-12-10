@@ -1,24 +1,31 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
-import * as ts from 'typescript';
+import {
+  DomSchemaChecker,
+  generateTypeCheckBlock,
+  OutOfBandDiagnosticRecorder,
+  TcbExpr,
+  TcbGenericContextBehavior,
+  TypeCheckingConfig,
+} from '@angular/compiler';
+import ts from 'typescript';
 
-import {AbsoluteFsPath, join} from '../../file_system';
-import {NoopImportRewriter, Reference, ReferenceEmitter} from '../../imports';
+import {AbsoluteFsPath, absoluteFromSourceFile} from '../../file_system';
+import {Reference, ReferenceEmitter} from '../../imports';
 import {ClassDeclaration, ReflectionHost} from '../../reflection';
 import {ImportManager} from '../../translator';
+import {TypeCheckBlockMetadata} from '../api';
 
-import {TypeCheckBlockMetadata, TypeCheckingConfig} from './api';
-import {DomSchemaChecker} from './dom';
 import {Environment} from './environment';
-import {OutOfBandDiagnosticRecorder} from './oob';
-import {generateTypeCheckBlock} from './type_check_block';
+import {ensureTypeCheckFilePreparationImports} from './tcb_util';
+import {adaptTypeCheckBlockMetadata} from './tcb_adapter';
 
-
+export const TCB_FUNCTION_PREFIX = '_tcb';
 
 /**
  * An `Environment` representing the single type-checking file into which most (if not all) Type
@@ -29,44 +36,124 @@ import {generateTypeCheckBlock} from './type_check_block';
  * hoists them to the top of the generated `ts.SourceFile`.
  */
 export class TypeCheckFile extends Environment {
+  readonly isTypeCheckFile = true;
   private nextTcbId = 1;
-  private tcbStatements: ts.Statement[] = [];
+  private tcbStatements: string[] = [];
+  private sourceContent: string = '';
+  get hasCopiedSource() {
+    return this.copiedSourceOriginPath !== undefined;
+  }
+
+  setCopiedSourceOrigin(sourceFile: ts.SourceFile) {
+    const originPath = absoluteFromSourceFile(sourceFile);
+    if (this.copiedSourceOriginPath === originPath) {
+      return;
+    }
+    this.copiedSourceOriginPath = originPath;
+    this.contextFile = ts.createSourceFile(
+      this.contextFile.fileName,
+      sourceFile.text,
+      ts.ScriptTarget.Latest,
+      true,
+    );
+  }
+
+  setSourceContent(text: string) {
+    this.sourceContent = text;
+  }
 
   constructor(
-      private fileName: string, config: TypeCheckingConfig, refEmitter: ReferenceEmitter,
-      reflector: ReflectionHost) {
+    readonly fileName: AbsoluteFsPath,
+    config: TypeCheckingConfig,
+    refEmitter: ReferenceEmitter,
+    compilerHost: Pick<ts.CompilerHost, 'getCanonicalFileName'>,
+  ) {
     super(
-        config, new ImportManager(new NoopImportRewriter(), 'i'), refEmitter, reflector,
-        ts.createSourceFile(fileName, '', ts.ScriptTarget.Latest, true));
+      config,
+      new ImportManager({
+        // This minimizes noticeable changes with older versions of `ImportManager`.
+        forceGenerateNamespacesForNewImports: true,
+        // Type check block code affects code completion and fix suggestions.
+        // We want to encourage single quotes for now, like we always did.
+        shouldUseSingleQuotes: () => true,
+      }),
+      refEmitter,
+      ts.createSourceFile(
+        compilerHost.getCanonicalFileName(fileName),
+        '',
+        ts.ScriptTarget.Latest,
+        true,
+      ),
+    );
   }
 
   addTypeCheckBlock(
-      ref: Reference<ClassDeclaration<ts.ClassDeclaration>>, meta: TypeCheckBlockMetadata,
-      domSchemaChecker: DomSchemaChecker, oobRecorder: OutOfBandDiagnosticRecorder): void {
-    const fnId = ts.createIdentifier(`_tcb${this.nextTcbId++}`);
-    const fn = generateTypeCheckBlock(this, ref, fnId, meta, domSchemaChecker, oobRecorder);
+    ref: Reference<ClassDeclaration<ts.ClassDeclaration>>,
+    meta: TypeCheckBlockMetadata,
+    domSchemaChecker: DomSchemaChecker<unknown>,
+    oobRecorder: OutOfBandDiagnosticRecorder<unknown>,
+    genericContextBehavior: TcbGenericContextBehavior,
+    reflector: ReflectionHost,
+  ): void {
+    const fnId = `${TCB_FUNCTION_PREFIX}${this.nextTcbId++}`;
+    const {tcbMeta, component} = adaptTypeCheckBlockMetadata(
+      ref,
+      meta,
+      this,
+      reflector,
+      genericContextBehavior,
+    );
+    const fn = generateTypeCheckBlock(
+      this,
+      component,
+      fnId,
+      tcbMeta,
+      domSchemaChecker,
+      oobRecorder,
+    );
     this.tcbStatements.push(fn);
   }
 
-  render(): ts.SourceFile {
-    let source: string = this.importManager.getAllImports(this.fileName)
-                             .map(i => `import * as ${i.qualifier} from '${i.specifier}';`)
-                             .join('\n') +
-        '\n\n';
-    const printer = ts.createPrinter();
+  render(): string {
+    let source = this.sourceContent;
+
+    if (!this.hasCopiedSource) {
+      // NOTE: We are conditionally adding imports whenever we discover signal inputs. This has a
+      // risk of changing the import graph of the TypeScript program, degrading incremental program
+      // re-use due to program structure changes. For type check block files, we are ensuring an
+      // import to e.g. `@angular/core` always exists to guarantee a stable graph.
+      ensureTypeCheckFilePreparationImports(this);
+
+      const importChanges = this.importManager.finalize();
+      if (importChanges.updatedImports.size > 0) {
+        throw new Error(
+          'AssertionError: Expected no imports to be updated for a new type check file.',
+        );
+      }
+
+      const printer = ts.createPrinter();
+      const newImports = importChanges.newImports.get(this.contextFile.fileName);
+      if (newImports !== undefined) {
+        source += newImports
+          .map((i) => printer.printNode(ts.EmitHint.Unspecified, i, this.contextFile))
+          .join('\n');
+      }
+    }
+
     source += '\n';
-    for (const stmt of this.helperStatements) {
-      source += printer.printNode(ts.EmitHint.Unspecified, stmt, this.contextFile) + '\n';
+
+    for (const expr of this.pipeInstStatements) {
+      source += `${expr.print()};\n`;
     }
-    for (const stmt of this.pipeInstStatements) {
-      source += printer.printNode(ts.EmitHint.Unspecified, stmt, this.contextFile) + '\n';
+
+    for (const expr of this.typeCtorStatements) {
+      source += `${expr.print()};\n`;
     }
-    for (const stmt of this.typeCtorStatements) {
-      source += printer.printNode(ts.EmitHint.Unspecified, stmt, this.contextFile) + '\n';
-    }
+
     source += '\n';
+
     for (const stmt of this.tcbStatements) {
-      source += printer.printNode(ts.EmitHint.Unspecified, stmt, this.contextFile) + '\n';
+      source += stmt + '\n';
     }
 
     // Ensure the template type-checking file is an ES module. Otherwise, it's interpreted as some
@@ -74,14 +161,10 @@ export class TypeCheckFile extends Environment {
     // is somehow more expensive than the initial parse.
     source += '\nexport const IS_A_MODULE = true;\n';
 
-    return ts.createSourceFile(
-        this.fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    return source;
   }
 
-  getPreludeStatements(): ts.Statement[] { return []; }
-}
-
-export function typeCheckFilePath(rootDirs: AbsoluteFsPath[]): AbsoluteFsPath {
-  const shortest = rootDirs.concat([]).sort((a, b) => a.length - b.length)[0];
-  return join(shortest, '__ng_typecheck__.ts');
+  override getPreludeStatements(): TcbExpr[] {
+    return [];
+  }
 }

@@ -1,102 +1,182 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  *
- * @fileoverview Schematics for ng-new project that builds with Bazel.
+ * @fileoverview Schematics for `ng add @angular/localize` schematic.
  */
 
-import {virtualFs} from '@angular-devkit/core';
-import {Rule, Tree, chain} from '@angular-devkit/schematics';
-import {getWorkspace} from '@schematics/angular/utility/config';
-import {getProjectTargets} from '@schematics/angular/utility/project-targets';
-import {validateProjectName} from '@schematics/angular/utility/validation';
-import {BrowserBuilderTarget, Builders, ServeBuilderTarget} from '@schematics/angular/utility/workspace-models';
+import {chain, noop, Rule, SchematicsException, Tree} from '@angular-devkit/schematics';
+import {
+  AngularBuilder,
+  addDependency,
+  readWorkspace,
+  updateWorkspace,
+} from '@schematics/angular/utility';
+import {removePackageJsonDependency} from '@schematics/angular/utility/dependencies';
+import {JSONFile, JSONPath} from '@schematics/angular/utility/json-file';
 
 import {Schema} from './schema';
 
+const localizeType = `@angular/localize`;
+const localizePolyfill = '@angular/localize/init';
+const localizeTripleSlashType = `/// <reference types="@angular/localize" />`;
 
-export const localizePolyfill = `import '@angular/localize/init';`;
-
-function getAllOptionValues<T>(
-    host: Tree, projectName: string, builderName: string, optionName: string) {
-  const targets = getProjectTargets(host, projectName);
-
-  // Find all targets of a specific build in a project.
-  const builderTargets: (BrowserBuilderTarget | ServeBuilderTarget)[] =
-      Object.values(targets).filter(
-          (target: BrowserBuilderTarget | ServeBuilderTarget) => target.builder === builderName);
-
-  // Get all options contained in target configuration partials.
-  const configurationOptions = builderTargets.filter(t => t.configurations)
-                                   .map(t => Object.values(t.configurations !))
-                                   .reduce((acc, cur) => acc.concat(...cur), []);
-
-  // Now we have all option sets. We can use it to find all references to a given property.
-  const allOptions = [
-    ...builderTargets.map(t => t.options),
-    ...configurationOptions,
-  ];
-
-  // Get all values for the option name and dedupe them.
-  // Deduping will only work for primitives, but the keys we want here are strings so it's ok.
-  const optionValues: T[] =
-      allOptions.filter(o => o[optionName])
-          .map(o => o[optionName])
-          .reduce((acc, cur) => !acc.includes(cur) ? acc.concat(cur) : acc, []);
-
-  return optionValues;
-}
-
-
-function prendendToTargetOptionFile(
-    projectName: string, builderName: string, optionName: string, str: string) {
-  return (host: Tree) => {
-    // Get all known polyfills for browser builders on this project.
-    const optionValues = getAllOptionValues<string>(host, projectName, builderName, optionName);
-
-    optionValues.forEach(path => {
-      const data = host.read(path);
-      if (!data) {
-        // If the file doesn't exist, just ignore it.
-        return;
-      }
-
-      const content = virtualFs.fileBufferToString(data);
-      if (content.includes(localizePolyfill) ||
-          content.includes(localizePolyfill.replace(/'/g, '"'))) {
-        // If the file already contains the polyfill (or variations), ignore it too.
-        return;
-      }
-
-      // Add string at the start of the file.
-      const recorder = host.beginUpdate(path);
-      recorder.insertLeft(0, str);
-      host.commitUpdate(recorder);
-    });
-  };
-}
-
-export default function(options: Schema): Rule {
-  return (host: Tree) => {
-    options.name = options.name || getWorkspace(host).defaultProject;
-    if (!options.name) {
-      throw new Error('Please specify a project using "--name project-name"');
+function addPolyfillToConfig(projectName: string): Rule {
+  return updateWorkspace((workspace) => {
+    const project = workspace.projects.get(projectName);
+    if (!project) {
+      throw new SchematicsException(`Invalid project name '${projectName}'.`);
     }
-    validateProjectName(options.name);
 
-    const localizeStr =
-        `/***************************************************************************************************
- * Load \`$localize\` onto the global scope - used if i18n tags appear in Angular templates.
- */
-${localizePolyfill}
-`;
+    const isLocalizePolyfill = (path: string) => path.startsWith('@angular/localize');
 
-    return chain([
-      prendendToTargetOptionFile(options.name, Builders.Browser, 'polyfills', localizeStr),
-      prendendToTargetOptionFile(options.name, Builders.Server, 'main', localizeStr),
-    ]);
+    for (const target of project.targets.values()) {
+      switch (target.builder) {
+        case AngularBuilder.Karma:
+        case AngularBuilder.BuildKarma:
+        case AngularBuilder.Server:
+        case AngularBuilder.Browser:
+        case AngularBuilder.BrowserEsbuild:
+        case AngularBuilder.Application:
+        case AngularBuilder.BuildApplication:
+          target.options ??= {};
+          const value = target.options['polyfills'];
+          if (typeof value === 'string') {
+            if (!isLocalizePolyfill(value)) {
+              target.options['polyfills'] = [value, localizePolyfill];
+            }
+          } else if (Array.isArray(value)) {
+            if (!(value as string[]).some(isLocalizePolyfill)) {
+              value.push(localizePolyfill);
+            }
+          } else {
+            target.options['polyfills'] = [localizePolyfill];
+          }
+
+          break;
+      }
+    }
+  });
+}
+
+function addTypeScriptConfigTypes(projectName: string): Rule {
+  return async (host: Tree) => {
+    const workspace = await readWorkspace(host);
+    const project = workspace.projects.get(projectName);
+    if (!project) {
+      throw new SchematicsException(`Invalid project name '${projectName}'.`);
+    }
+
+    // We add the root workspace tsconfig for better IDE support.
+    const tsConfigFiles = new Set<string>();
+    for (const target of project.targets.values()) {
+      switch (target.builder) {
+        case AngularBuilder.Karma:
+        case AngularBuilder.Server:
+        case AngularBuilder.BrowserEsbuild:
+        case AngularBuilder.Browser:
+        case AngularBuilder.Application:
+        case AngularBuilder.BuildKarma:
+        case AngularBuilder.BuildApplication: {
+          const value = target.options?.['tsConfig'];
+          if (typeof value === 'string') {
+            tsConfigFiles.add(value);
+          }
+
+          break;
+        }
+        case AngularBuilder.BuildUnitTest: {
+          const value = target.options?.['tsConfig'];
+          if (typeof value === 'string') {
+            tsConfigFiles.add(value);
+          } else {
+            // Defaults to tsconfig in project root
+            tsConfigFiles.add((project.root || '.') + '/tsconfig.spec.json');
+          }
+
+          break;
+        }
+      }
+
+      if (
+        target.builder === AngularBuilder.Browser ||
+        target.builder === AngularBuilder.BrowserEsbuild
+      ) {
+        const value = target.options?.['main'];
+        if (typeof value === 'string') {
+          addTripleSlashType(host, value);
+        }
+      } else if (
+        target.builder === AngularBuilder.Application ||
+        target.builder === AngularBuilder.BuildApplication
+      ) {
+        const value = target.options?.['browser'];
+        if (typeof value === 'string') {
+          addTripleSlashType(host, value);
+        }
+      }
+    }
+
+    const typesJsonPath: JSONPath = ['compilerOptions', 'types'];
+    for (const path of tsConfigFiles) {
+      if (!host.exists(path)) {
+        continue;
+      }
+
+      const json = new JSONFile(host, path);
+      const types = json.get(typesJsonPath) ?? [];
+      if (!Array.isArray(types)) {
+        throw new SchematicsException(
+          `TypeScript configuration file '${path}' has an invalid 'types' property. It must be an array.`,
+        );
+      }
+
+      const hasLocalizeType = types.some(
+        (t) => t === localizeType || t === '@angular/localize/init',
+      );
+      if (hasLocalizeType) {
+        // Skip has already localize type.
+        continue;
+      }
+
+      json.modify(typesJsonPath, [...types, localizeType]);
+    }
   };
+}
+
+function addTripleSlashType(host: Tree, path: string): void {
+  const content = host.readText(path);
+  if (!content.includes(localizeTripleSlashType)) {
+    host.overwrite(path, localizeTripleSlashType + '\n\n' + content);
+  }
+}
+
+function moveToDependencies(host: Tree): Rule | void {
+  if (!host.exists('package.json')) {
+    return;
+  }
+
+  // Remove the previous dependency and add in a new one under the desired type.
+  removePackageJsonDependency(host, '@angular/localize');
+
+  return addDependency('@angular/localize', `~0.0.0-PLACEHOLDER`);
+}
+
+export default function (options: Schema): Rule {
+  const projectName = options.project;
+
+  if (!projectName) {
+    throw new SchematicsException('Option "project" is required.');
+  }
+
+  return chain([
+    addTypeScriptConfigTypes(projectName),
+    addPolyfillToConfig(projectName),
+    // If `$localize` will be used at runtime then must install `@angular/localize`
+    // into `dependencies`, rather than the default of `devDependencies`.
+    options.useAtRuntime ? moveToDependencies : noop(),
+  ]);
 }

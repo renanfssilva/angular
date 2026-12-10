@@ -1,47 +1,49 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {Inject, Injectable, InjectionToken, ɵɵinject} from '@angular/core';
+import {inject, Injectable, InjectionToken, DOCUMENT} from '@angular/core';
+
 import {getDOM} from '../dom_adapter';
-import {DOCUMENT} from '../dom_tokens';
 
 /**
  * This class should not be used directly by an application developer. Instead, use
  * {@link Location}.
  *
- * `PlatformLocation` encapsulates all calls to DOM apis, which allows the Router to be platform
- * agnostic.
+ * `PlatformLocation` encapsulates all calls to DOM APIs, which allows the Router to be
+ * platform-agnostic.
  * This means that we can have different implementation of `PlatformLocation` for the different
- * platforms that angular supports. For example, `@angular/platform-browser` provides an
- * implementation specific to the browser environment, while `@angular/platform-webworker` provides
- * one suitable for use with web workers.
+ * platforms that Angular supports. For example, `@angular/platform-browser` provides an
+ * implementation specific to the browser environment, while `@angular/platform-server` provides
+ * one suitable for use with server-side rendering.
  *
  * The `PlatformLocation` class is used directly by all implementations of {@link LocationStrategy}
- * when they need to interact with the DOM apis like pushState, popState, etc...
+ * when they need to interact with the DOM APIs like pushState, popState, etc.
  *
  * {@link LocationStrategy} in turn is used by the {@link Location} service which is used directly
- * by the {@link Router} in order to navigate between routes. Since all interactions between {@link
- * Router} /
- * {@link Location} / {@link LocationStrategy} and DOM apis flow through the `PlatformLocation`
- * class they are all platform independent.
+ * by the {@link /api/router/Router Router} in order to navigate between routes. Since all interactions between
+ * {@link /api/router/Router Router} /
+ * {@link Location} / {@link LocationStrategy} and DOM APIs flow through the `PlatformLocation`
+ * class, they are all platform-agnostic.
  *
  * @publicApi
  */
-@Injectable({
-  providedIn: 'platform',
-  // See #23917
-  useFactory: useBrowserPlatformLocation
-})
+@Injectable({providedIn: 'platform', useFactory: () => inject(BrowserPlatformLocation)})
 export abstract class PlatformLocation {
   abstract getBaseHrefFromDOM(): string;
   abstract getState(): unknown;
-  abstract onPopState(fn: LocationChangeListener): void;
-  abstract onHashChange(fn: LocationChangeListener): void;
+  /**
+   * Returns a function that, when executed, removes the `popstate` event handler.
+   */
+  abstract onPopState(fn: LocationChangeListener): VoidFunction;
+  /**
+   * Returns a function that, when executed, removes the `hashchange` event handler.
+   */
+  abstract onHashChange(fn: LocationChangeListener): VoidFunction;
 
   abstract get href(): string;
   abstract get protocol(): string;
@@ -58,10 +60,10 @@ export abstract class PlatformLocation {
   abstract forward(): void;
 
   abstract back(): void;
-}
 
-export function useBrowserPlatformLocation() {
-  return ɵɵinject(BrowserPlatformLocation);
+  historyGo?(relativePosition: number): void {
+    throw new Error(ngDevMode ? 'Not implemented' : '');
+  }
 }
 
 /**
@@ -70,7 +72,9 @@ export function useBrowserPlatformLocation() {
  *
  * @publicApi
  */
-export const LOCATION_INITIALIZED = new InjectionToken<Promise<any>>('Location Initialized');
+export const LOCATION_INITIALIZED = new InjectionToken<Promise<any>>(
+  typeof ngDevMode !== 'undefined' && ngDevMode ? 'Location Initialized' : '',
+);
 
 /**
  * @description
@@ -81,86 +85,111 @@ export const LOCATION_INITIALIZED = new InjectionToken<Promise<any>>('Location I
 export interface LocationChangeEvent {
   type: string;
   state: any;
+  /** Whether the user agent performed a visual transition for this navigation. */
+  hasUAVisualTransition?: boolean;
 }
 
 /**
  * @publicApi
  */
-export interface LocationChangeListener { (event: LocationChangeEvent): any; }
-
-
+export interface LocationChangeListener {
+  (event: LocationChangeEvent): any;
+}
 
 /**
  * `PlatformLocation` encapsulates all of the direct calls to platform APIs.
  * This class should not be used directly by an application developer. Instead, use
  * {@link Location}.
+ *
+ * @publicApi
  */
 @Injectable({
   providedIn: 'platform',
-  // See #23917
-  useFactory: createBrowserPlatformLocation,
+  useFactory: () => new BrowserPlatformLocation(),
 })
 export class BrowserPlatformLocation extends PlatformLocation {
-  public readonly location !: Location;
-  private _history !: History;
+  private _location: Location;
+  private _history: History;
+  private _doc = inject(DOCUMENT);
 
-  constructor(@Inject(DOCUMENT) private _doc: any) {
+  constructor() {
     super();
-    this._init();
+    this._location = window.location;
+    this._history = window.history;
   }
 
-  // This is moved to its own method so that `MockPlatformLocationStrategy` can overwrite it
-  /** @internal */
-  _init() {
-    (this as{location: Location}).location = getDOM().getLocation();
-    this._history = getDOM().getHistory();
+  override getBaseHrefFromDOM(): string {
+    return getDOM().getBaseHref(this._doc)!;
   }
 
-  getBaseHrefFromDOM(): string { return getDOM().getBaseHref(this._doc) !; }
-
-  onPopState(fn: LocationChangeListener): void {
-    getDOM().getGlobalEventTarget(this._doc, 'window').addEventListener('popstate', fn, false);
+  override onPopState(fn: LocationChangeListener): VoidFunction {
+    const window = getDOM().getGlobalEventTarget(this._doc, 'window');
+    window.addEventListener('popstate', fn, false);
+    return () => window.removeEventListener('popstate', fn);
   }
 
-  onHashChange(fn: LocationChangeListener): void {
-    getDOM().getGlobalEventTarget(this._doc, 'window').addEventListener('hashchange', fn, false);
+  override onHashChange(fn: LocationChangeListener): VoidFunction {
+    const window = getDOM().getGlobalEventTarget(this._doc, 'window');
+    window.addEventListener('hashchange', fn, false);
+    return () => window.removeEventListener('hashchange', fn);
   }
 
-  get href(): string { return this.location.href; }
-  get protocol(): string { return this.location.protocol; }
-  get hostname(): string { return this.location.hostname; }
-  get port(): string { return this.location.port; }
-  get pathname(): string { return this.location.pathname; }
-  get search(): string { return this.location.search; }
-  get hash(): string { return this.location.hash; }
-  set pathname(newPath: string) { this.location.pathname = newPath; }
+  override get href(): string {
+    return this._location.href;
+  }
+  override get protocol(): string {
+    return this._location.protocol;
+  }
+  override get hostname(): string {
+    return this._location.hostname;
+  }
+  override get port(): string {
+    return this._location.port;
+  }
+  override get pathname(): string {
+    return this._location.pathname;
+  }
+  override get search(): string {
+    return this._location.search;
+  }
+  override get hash(): string {
+    return this._location.hash;
+  }
+  override set pathname(newPath: string) {
+    this._location.pathname = newPath;
+  }
 
-  pushState(state: any, title: string, url: string): void {
-    if (supportsState()) {
-      this._history.pushState(state, title, url);
+  override pushState(state: any, title: string, url: string): void {
+    this._history.pushState(state, title, url);
+  }
+
+  override replaceState(state: any, title: string, url: string): void {
+    const targetUrl = url === '' ? this.href : new URL(url, this._doc.baseURI).href;
+
+    // Text fragment directives are not exposed through script-visible URL APIs. Passing the
+    // current visible URL back to replaceState would therefore remove a directive that is still
+    // present in the address bar. Omitting the URL has identical observable behavior for an equal
+    // target while preserving browser-owned URL data.
+    if (targetUrl === this.href) {
+      this._history.replaceState(state, title);
     } else {
-      this.location.hash = url;
-    }
-  }
-
-  replaceState(state: any, title: string, url: string): void {
-    if (supportsState()) {
       this._history.replaceState(state, title, url);
-    } else {
-      this.location.hash = url;
     }
   }
 
-  forward(): void { this._history.forward(); }
+  override forward(): void {
+    this._history.forward();
+  }
 
-  back(): void { this._history.back(); }
+  override back(): void {
+    this._history.back();
+  }
 
-  getState(): unknown { return this._history.state; }
-}
+  override historyGo(relativePosition: number = 0): void {
+    this._history.go(relativePosition);
+  }
 
-export function supportsState(): boolean {
-  return !!window.history.pushState;
-}
-export function createBrowserPlatformLocation() {
-  return new BrowserPlatformLocation(ɵɵinject(DOCUMENT));
+  override getState(): unknown {
+    return this._history.state;
+  }
 }

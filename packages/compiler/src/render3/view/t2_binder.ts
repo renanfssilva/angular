@@ -1,19 +1,169 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {AST, BindingPipe, ImplicitReceiver, MethodCall, PropertyRead, PropertyWrite, RecursiveAstVisitor, SafeMethodCall, SafePropertyRead} from '../../expression_parser/ast';
-import {CssSelector, SelectorMatcher} from '../../selector';
-import {BoundAttribute, BoundEvent, BoundText, Content, Element, Icu, Node, Reference, Template, Text, TextAttribute, Variable, Visitor} from '../r3_ast';
+import {CssSelector, SelectorlessMatcher, SelectorMatcher} from '../../directive_matching';
+import {
+  ArrowFunction,
+  AST,
+  BindingPipe,
+  ImplicitReceiver,
+  PropertyRead,
+  SafePropertyRead,
+} from '../../expression_parser/ast';
+import {
+  BoundaryBlock,
+  BoundaryErrorBlock,
+  BoundAttribute,
+  BoundEvent,
+  BoundText,
+  Comment,
+  Content,
+  ContentBlock,
+  DeferredBlock,
+  DeferredBlockError,
+  DeferredBlockLoading,
+  DeferredBlockPlaceholder,
+  DeferredTrigger,
+  Element,
+  ForLoopBlock,
+  ForLoopBlockEmpty,
+  HostElement,
+  HoverDeferredTrigger,
+  Icu,
+  IfBlock,
+  IfBlockBranch,
+  InteractionDeferredTrigger,
+  LetDeclaration,
+  Node,
+  Reference,
+  SwitchBlock,
+  SwitchBlockCase,
+  SwitchBlockCaseGroup,
+  SwitchExhaustiveCheck,
+  Template,
+  Text,
+  TextAttribute,
+  UnknownBlock,
+  Variable,
+  ViewportDeferredTrigger,
+  Visitor,
+} from '../r3_ast';
 
-import {BoundTarget, DirectiveMeta, Target, TargetBinder} from './t2_api';
-import {createCssSelector} from './template';
-import {getAttrsForDirectiveMatching} from './util';
+import {CombinedRecursiveAstVisitor} from '../../combined_visitor';
+import {ClassPropertyMapping, ClassPropertyName, InputOrOutput} from '../../property_mapping';
+import {
+  BoundTarget,
+  ConflictingHostDirectiveBinding,
+  DirectiveMeta,
+  DirectiveOwner,
+  ForeignComponentMeta,
+  MatchSource,
+  ReferenceTarget,
+  ScopedNode,
+  Target,
+  TargetBinder,
+  TemplateEntity,
+} from './t2_api';
+import {parseTemplate} from './template';
+import {createCssSelectorFromNode} from './util';
 
+/**
+ * Computes a difference between full list (first argument) and
+ * list of items that should be excluded from the full list (second
+ * argument).
+ */
+function diff(fullList: string[], itemsToExclude: string[]): string[] {
+  const exclude = new Set(itemsToExclude);
+  return fullList.filter((item) => !exclude.has(item));
+}
+
+/** Shorthand for a map between a binding AST node and the entity it's targeting. */
+type BindingsMap<DirectiveT> = Map<
+  BoundAttribute | BoundEvent | TextAttribute,
+  DirectiveT | Template | Element
+>;
+
+/** Shorthand for a map between a reference AST node and the entity it's targeting. */
+type ReferenceMap<DirectiveT> = Map<
+  Reference,
+  Template | Element | {directive: DirectiveT; node: Exclude<DirectiveOwner, HostElement>}
+>;
+
+/** Mapping between AST nodes and the directives that have been matched on them. */
+type MatchedDirectives<DirectiveT> = Map<DirectiveOwner, DirectiveT[]>;
+
+/**
+ * Mapping between a scoped not and the template entities that exist in it.
+ * `null` represents the root scope.
+ */
+type ScopedNodeEntities = Map<ScopedNode | null, Set<TemplateEntity>>;
+
+/** Shorthand tuple type where a defer block is paired with its corresponding scope. */
+type DeferBlockScopes = [DeferredBlock, Scope][];
+
+/**
+ * Given a template string and a set of available directive selectors,
+ * computes a list of matching selectors and splits them into 2 buckets:
+ * (1) eagerly used in a template and (2) directives used only in defer
+ * blocks. Similarly, returns 2 lists of pipes (eager and deferrable).
+ *
+ * Note: deferrable directives selectors and pipes names used in `@defer`
+ * blocks are **candidates** and API caller should make sure that:
+ *
+ *  * A Component where a given template is defined is standalone
+ *  * Underlying dependency classes are also standalone
+ *  * Dependency class symbols are not eagerly used in a TS file
+ *    where a host component (that owns the template) is located
+ */
+export function findMatchingDirectivesAndPipes(template: string, directiveSelectors: string[]) {
+  const matcher = new SelectorMatcher<DirectiveMeta[]>();
+  for (const selector of directiveSelectors) {
+    // Create a fake directive instance to account for the logic inside
+    // of the `R3TargetBinder` class (which invokes the `hasBindingPropertyName`
+    // function internally).
+    const fakeDirective = {
+      selector,
+      exportAs: null,
+      inputs: {
+        hasBindingPropertyName() {
+          return false;
+        },
+      },
+      outputs: {
+        hasBindingPropertyName() {
+          return false;
+        },
+      },
+      matchSource: MatchSource.Selector,
+    } as unknown as DirectiveMeta;
+    matcher.addSelectables(CssSelector.parse(selector), [fakeDirective]);
+  }
+  const parsedTemplate = parseTemplate(template, '' /* templateUrl */);
+  const binder = new R3TargetBinder(matcher);
+  const bound = binder.bind({template: parsedTemplate.nodes});
+
+  const eagerDirectiveSelectors = bound.getEagerlyUsedDirectives().map((dir) => dir.selector!);
+  const allMatchedDirectiveSelectors = bound.getUsedDirectives().map((dir) => dir.selector!);
+  const eagerPipes = bound.getEagerlyUsedPipes();
+  return {
+    directives: {
+      regular: eagerDirectiveSelectors,
+      deferCandidates: diff(allMatchedDirectiveSelectors, eagerDirectiveSelectors),
+    },
+    pipes: {
+      regular: eagerPipes,
+      deferCandidates: diff(bound.getUsedPipes(), eagerPipes),
+    },
+  };
+}
+
+/** Object used to match template nodes to directives. */
+export type DirectiveMatcher<DirectiveT extends DirectiveMeta> = SelectorMatcher<DirectiveT[]>;
 
 /**
  * Processes `Target`s with a given set of directives and performs a binding operation, which
@@ -21,35 +171,114 @@ import {getAttrsForDirectiveMatching} from './util';
  * target.
  */
 export class R3TargetBinder<DirectiveT extends DirectiveMeta> implements TargetBinder<DirectiveT> {
-  constructor(private directiveMatcher: SelectorMatcher<DirectiveT>) {}
+  constructor(
+    private directiveMatcher: DirectiveMatcher<DirectiveT> | null,
+    private foreignComponentMatcher: SelectorlessMatcher<ForeignComponentMeta> | null = null,
+  ) {}
 
   /**
    * Perform a binding operation on the given `Target` and return a `BoundTarget` which contains
    * metadata about the types referenced in the template.
    */
-  bind(target: Target): BoundTarget<DirectiveT> {
-    if (!target.template) {
-      // TODO(alxhub): handle targets which contain things like HostBindings, etc.
-      throw new Error('Binding without a template not yet supported');
+  bind(target: Target<DirectiveT>): BoundTarget<DirectiveT> {
+    if (!target.template && !target.host) {
+      throw new Error('Empty bound targets are not supported');
     }
 
-    // First, parse the template into a `Scope` structure. This operation captures the syntactic
-    // scopes in the template and makes them available for later use.
-    const scope = Scope.apply(target.template);
+    const directives: MatchedDirectives<DirectiveT> = new Map();
+    const foreignComponents = new Map<Element, ForeignComponentMeta>();
+    const eagerDirectives: DirectiveT[] = [];
+    const bindings: BindingsMap<DirectiveT> = new Map();
+    const references: ReferenceMap<DirectiveT> = new Map();
+    const scopedNodeEntities: ScopedNodeEntities = new Map();
+    const expressions = new Map<AST, TemplateEntity>();
+    const symbols = new Map<TemplateEntity, ScopedNode>();
+    const nestingLevel = new Map<ScopedNode, number>();
+    const usedPipes = new Set<string>();
+    const eagerPipes = new Set<string>();
+    const deferBlocks: DeferBlockScopes = [];
+    const pipes = new Map<BindingPipe, DeferredBlock[]>();
+    const conflictingHostDirectiveBindings = new Map<
+      DirectiveOwner,
+      ConflictingHostDirectiveBinding<DirectiveT>[]
+    >();
 
-    // Next, perform directive matching on the template using the `DirectiveBinder`. This returns:
-    //   - directives: Map of nodes (elements & ng-templates) to the directives on them.
-    //   - bindings: Map of inputs, outputs, and attributes to the directive/element that claims
-    //     them. TODO(alxhub): handle multiple directives claiming an input/output/etc.
-    //   - references: Map of #references to their targets.
-    const {directives, bindings, references} =
-        DirectiveBinder.apply(target.template, this.directiveMatcher);
-    // Finally, run the TemplateBinder to bind references, variables, and other entities within the
-    // template. This extracts all the metadata that doesn't depend on directive matching.
-    const {expressions, symbols, nestingLevel, usedPipes} =
-        TemplateBinder.apply(target.template, scope);
+    if (target.template) {
+      // First, parse the template into a `Scope` structure. This operation captures the syntactic
+      // scopes in the template and makes them available for later use.
+      const scope = Scope.apply(target.template);
+
+      // Next, perform directive matching on the template using the `DirectiveBinder`. This returns:
+      //   - directives: Map of nodes (elements & ng-templates) to the directives on them.
+      //   - bindings: Map of inputs, outputs, and attributes to the directive/element that claims
+      //     them. TODO(alxhub): handle multiple directives claiming an input/output/etc.
+      //   - references: Map of #references to their targets.
+      DirectiveBinder.apply(
+        target.template,
+        this.directiveMatcher,
+        this.foreignComponentMatcher,
+        directives,
+        foreignComponents,
+        eagerDirectives,
+        bindings,
+        references,
+        conflictingHostDirectiveBindings,
+      );
+
+      // Next, run the TemplateBinder to bind references, variables, and other entities within the
+      // template. This extracts all the metadata that doesn't depend on directive matching.
+      TemplateBinder.applyWithScope(
+        target.template,
+        scope,
+        expressions,
+        symbols,
+        nestingLevel,
+        usedPipes,
+        eagerPipes,
+        deferBlocks,
+        pipes,
+      );
+
+      // Finally, use the `Scope` to extract the entities present at every level of the template.
+      // Note that this has to happen after the `TemplateBinder` has run, because it creates the
+      // scopes of arrow functions within expressions.
+      extractScopedNodeEntities(scope, scopedNodeEntities);
+    }
+
+    // Bind the host element in a separate scope. Note that it only uses the
+    // `TemplateBinder` since directives don't apply inside a host context.
+    if (target.host) {
+      directives.set(target.host.node, target.host.directives);
+      TemplateBinder.applyWithScope(
+        target.host.node,
+        Scope.apply(target.host.node),
+        expressions,
+        symbols,
+        nestingLevel,
+        usedPipes,
+        eagerPipes,
+        deferBlocks,
+        pipes,
+      );
+    }
+
     return new R3BoundTarget(
-        target, directives, bindings, references, expressions, symbols, nestingLevel, usedPipes);
+      target,
+      directives,
+      foreignComponents,
+      eagerDirectives,
+      bindings,
+      references,
+      expressions,
+      symbols,
+      nestingLevel,
+      scopedNodeEntities,
+      usedPipes,
+      eagerPipes,
+      deferBlocks,
+      pipes,
+      conflictingHostDirectiveBindings,
+    );
   }
 }
 
@@ -64,58 +293,98 @@ class Scope implements Visitor {
   /**
    * Named members of the `Scope`, such as `Reference`s or `Variable`s.
    */
-  readonly namedEntities = new Map<string, Reference|Variable>();
+  readonly namedEntities = new Map<string, TemplateEntity>();
 
   /**
-   * Child `Scope`s for immediately nested `Template`s.
+   * Set of element-like nodes that belong to this scope.
    */
-  readonly childScopes = new Map<Template, Scope>();
+  readonly elementLikeInScope = new Set<DirectiveOwner>();
 
-  private constructor(readonly parentScope?: Scope) {}
+  /**
+   * Child `Scope`s for immediately nested `ScopedNode`s.
+   */
+  readonly childScopes = new Map<ScopedNode, Scope>();
+
+  /** Whether this scope is deferred or if any of its ancestors are deferred. */
+  readonly isDeferred: boolean;
+
+  private constructor(
+    readonly parentScope: Scope | null,
+    readonly rootNode: ScopedNode | null,
+  ) {
+    this.isDeferred =
+      parentScope !== null && parentScope.isDeferred ? true : rootNode instanceof DeferredBlock;
+  }
+
+  static newRootScope(): Scope {
+    return new Scope(null, null);
+  }
 
   /**
    * Process a template (either as a `Template` sub-template with variables, or a plain array of
    * template `Node`s) and construct its `Scope`.
    */
-  static apply(template: Template|Node[]): Scope {
-    const scope = new Scope();
+  static apply(template: ScopedNode | Node[]): Scope {
+    const scope = Scope.newRootScope();
     scope.ingest(template);
     return scope;
   }
 
   /**
-   * Internal method to process the template and populate the `Scope`.
+   * Internal method to process the scoped node and populate the `Scope`.
    */
-  private ingest(template: Template|Node[]): void {
-    if (template instanceof Template) {
+  private ingest(nodeOrNodes: ScopedNode | Node[]): void {
+    if (nodeOrNodes instanceof Template) {
       // Variables on an <ng-template> are defined in the inner scope.
-      template.variables.forEach(node => this.visitVariable(node));
+      nodeOrNodes.variables.forEach((node) => this.visitVariable(node));
 
       // Process the nodes of the template.
-      template.children.forEach(node => node.visit(this));
-    } else {
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+    } else if (nodeOrNodes instanceof IfBlockBranch) {
+      if (nodeOrNodes.expressionAlias !== null) {
+        this.visitVariable(nodeOrNodes.expressionAlias);
+      }
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+    } else if (nodeOrNodes instanceof ForLoopBlock) {
+      this.visitVariable(nodeOrNodes.item);
+      nodeOrNodes.contextVariables.forEach((v) => this.visitVariable(v));
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+    } else if (nodeOrNodes instanceof BoundaryErrorBlock) {
+      nodeOrNodes.contextVariables.forEach((v) => this.visitVariable(v));
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+    } else if (
+      nodeOrNodes instanceof SwitchBlockCaseGroup ||
+      nodeOrNodes instanceof ForLoopBlockEmpty ||
+      nodeOrNodes instanceof DeferredBlock ||
+      nodeOrNodes instanceof DeferredBlockError ||
+      nodeOrNodes instanceof DeferredBlockPlaceholder ||
+      nodeOrNodes instanceof DeferredBlockLoading ||
+      nodeOrNodes instanceof ContentBlock ||
+      nodeOrNodes instanceof BoundaryBlock ||
+      nodeOrNodes instanceof Content
+    ) {
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+    } else if (nodeOrNodes instanceof ArrowFunction) {
+      nodeOrNodes.parameters.forEach((param) => this.maybeDeclare(param));
+    } else if (!(nodeOrNodes instanceof HostElement)) {
       // No overarching `Template` instance, so process the nodes directly.
-      template.forEach(node => node.visit(this));
+      nodeOrNodes.forEach((node) => node.visit(this));
     }
   }
 
   visitElement(element: Element) {
-    // `Element`s in the template may have `Reference`s which are captured in the scope.
-    element.references.forEach(node => this.visitReference(node));
-
-    // Recurse into the `Element`'s children.
-    element.children.forEach(node => node.visit(this));
+    this.visitElementLike(element);
   }
 
   visitTemplate(template: Template) {
+    this.elementLikeInScope.add(template);
+
     // References on a <ng-template> are defined in the outer scope, so capture them before
     // processing the template's child scope.
-    template.references.forEach(node => this.visitReference(node));
+    template.references.forEach((node) => this.visitReference(node));
 
     // Next, create an inner scope and process the template within it.
-    const scope = new Scope(this);
-    scope.ingest(template);
-    this.childScopes.set(template, scope);
+    this.ingestScopedNode(template);
   }
 
   visitVariable(variable: Variable) {
@@ -128,16 +397,107 @@ class Scope implements Visitor {
     this.maybeDeclare(reference);
   }
 
+  visitDeferredBlock(deferred: DeferredBlock) {
+    this.ingestScopedNode(deferred);
+    deferred.placeholder?.visit(this);
+    deferred.loading?.visit(this);
+    deferred.error?.visit(this);
+  }
+
+  visitDeferredBlockPlaceholder(block: DeferredBlockPlaceholder) {
+    this.ingestScopedNode(block);
+  }
+
+  visitDeferredBlockError(block: DeferredBlockError) {
+    this.ingestScopedNode(block);
+  }
+
+  visitDeferredBlockLoading(block: DeferredBlockLoading) {
+    this.ingestScopedNode(block);
+  }
+
+  visitBoundaryBlock(block: BoundaryBlock) {
+    this.ingestScopedNode(block);
+    block.errorBlocks.forEach((node) => node.visit(this));
+  }
+
+  visitBoundaryErrorBlock(block: BoundaryErrorBlock) {
+    this.ingestScopedNode(block);
+  }
+
+  visitSwitchBlock(block: SwitchBlock) {
+    block.groups.forEach((node) => node.visit(this));
+  }
+
+  visitSwitchBlockCase(block: SwitchBlockCase) {}
+
+  visitSwitchBlockCaseGroup(block: SwitchBlockCaseGroup) {
+    this.ingestScopedNode(block);
+  }
+
+  visitSwitchExhaustiveCheck(block: SwitchExhaustiveCheck) {}
+
+  visitForLoopBlock(block: ForLoopBlock) {
+    this.ingestScopedNode(block);
+    block.empty?.visit(this);
+  }
+
+  visitForLoopBlockEmpty(block: ForLoopBlockEmpty) {
+    this.ingestScopedNode(block);
+  }
+
+  visitIfBlock(block: IfBlock) {
+    block.branches.forEach((node) => node.visit(this));
+  }
+
+  visitIfBlockBranch(block: IfBlockBranch) {
+    this.ingestScopedNode(block);
+  }
+
+  visitContent(content: Content) {
+    this.ingestScopedNode(content);
+  }
+
+  visitContentBlock(block: ContentBlock) {
+    this.ingestScopedNode(block);
+  }
+
+  visitLetDeclaration(decl: LetDeclaration) {
+    this.maybeDeclare(decl);
+  }
+
   // Unused visitors.
-  visitContent(content: Content) {}
   visitBoundAttribute(attr: BoundAttribute) {}
   visitBoundEvent(event: BoundEvent) {}
   visitBoundText(text: BoundText) {}
   visitText(text: Text) {}
   visitTextAttribute(attr: TextAttribute) {}
   visitIcu(icu: Icu) {}
+  visitDeferredTrigger(trigger: DeferredTrigger) {}
+  visitUnknownBlock(block: UnknownBlock) {}
 
-  private maybeDeclare(thing: Reference|Variable) {
+  private visitElementLike(node: Element) {
+    node.references.forEach((current) => this.visitReference(current));
+    node.children.forEach((current) => current.visit(this));
+    this.elementLikeInScope.add(node);
+  }
+
+  /**
+   * Returns all enclosing `DeferredBlock`s for this scope, ordered from outermost to innermost.
+   */
+  getEnclosingDeferBlocks(): DeferredBlock[] {
+    const blocks: DeferredBlock[] = [];
+    let current: Scope | null = this;
+    while (current !== null) {
+      if (current.rootNode instanceof DeferredBlock) {
+        blocks.push(current.rootNode);
+      }
+      current = current.parentScope;
+    }
+    return blocks.reverse();
+  }
+
+  private maybeDeclare(thing: TemplateEntity) {
     // Declare something with a name, as long as that name isn't taken.
     if (!this.namedEntities.has(thing.name)) {
       this.namedEntities.set(thing.name, thing);
@@ -149,11 +509,11 @@ class Scope implements Visitor {
    *
    * This can recurse into a parent `Scope` if it's available.
    */
-  lookup(name: string): Reference|Variable|null {
+  lookup(name: string): TemplateEntity | null {
     if (this.namedEntities.has(name)) {
       // Found in the local scope.
-      return this.namedEntities.get(name) !;
-    } else if (this.parentScope !== undefined) {
+      return this.namedEntities.get(name)!;
+    } else if (this.parentScope !== null) {
       // Not in the local scope, but there's a parent scope so check there.
       return this.parentScope.lookup(name);
     } else {
@@ -163,16 +523,32 @@ class Scope implements Visitor {
   }
 
   /**
-   * Get the child scope for a `Template`.
+   * Get the child scope for a `ScopedNode`.
    *
    * This should always be defined.
    */
-  getChildScope(template: Template): Scope {
-    const res = this.childScopes.get(template);
+  getChildScope(node: ScopedNode): Scope {
+    const res = this.childScopes.get(node);
     if (res === undefined) {
-      throw new Error(`Assertion error: child scope for ${template} not found`);
+      throw new Error(`Assertion error: child scope for ${node} not found`);
     }
     return res;
+  }
+
+  /**
+   * Gets the scope of an arrow function that is a direct child of this scope, creating it
+   * if necessary. Arrow function scopes are created lazily, because the initial pass that
+   * constructs the `Scope` tree only processes template nodes, not the expressions within them.
+   */
+  getOrCreateArrowFunctionScope(node: ArrowFunction): Scope {
+    return this.childScopes.get(node) ?? this.ingestScopedNode(node);
+  }
+
+  private ingestScopedNode(node: ScopedNode): Scope {
+    const scope = new Scope(this, node);
+    scope.ingest(node);
+    this.childScopes.set(node, scope);
+    return scope;
   }
 }
 
@@ -182,12 +558,22 @@ class Scope implements Visitor {
  * Usually used via the static `apply()` method.
  */
 class DirectiveBinder<DirectiveT extends DirectiveMeta> implements Visitor {
-  constructor(
-      private matcher: SelectorMatcher<DirectiveT>,
-      private directives: Map<Element|Template, DirectiveT[]>,
-      private bindings: Map<BoundAttribute|BoundEvent|TextAttribute, DirectiveT|Element|Template>,
-      private references:
-          Map<Reference, {directive: DirectiveT, node: Element|Template}|Element|Template>) {}
+  // Indicates whether we are visiting elements within a `defer` block
+  private isInDeferBlock = false;
+
+  private constructor(
+    private directiveMatcher: DirectiveMatcher<DirectiveT> | null,
+    private foreignMatcher: SelectorlessMatcher<ForeignComponentMeta> | null,
+    private directives: MatchedDirectives<DirectiveT>,
+    private foreignComponents: Map<Element, ForeignComponentMeta>,
+    private eagerDirectives: DirectiveT[],
+    private bindings: BindingsMap<DirectiveT>,
+    private references: ReferenceMap<DirectiveT>,
+    private conflictingHostDirectiveBindings: Map<
+      DirectiveOwner,
+      ConflictingHostDirectiveBinding<DirectiveT>[]
+    >,
+  ) {}
 
   /**
    * Process a template (list of `Node`s) and perform directive matching against each node.
@@ -202,55 +588,292 @@ class DirectiveBinder<DirectiveT extends DirectiveMeta> implements Visitor {
    * template node.
    */
   static apply<DirectiveT extends DirectiveMeta>(
-      template: Node[], selectorMatcher: SelectorMatcher<DirectiveT>): {
-    directives: Map<Element|Template, DirectiveT[]>,
-    bindings: Map<BoundAttribute|BoundEvent|TextAttribute, DirectiveT|Element|Template>,
-    references: Map<Reference, {directive: DirectiveT, node: Element|Template}|Element|Template>,
-  } {
-    const directives = new Map<Element|Template, DirectiveT[]>();
-    const bindings =
-        new Map<BoundAttribute|BoundEvent|TextAttribute, DirectiveT|Element|Template>();
-    const references =
-        new Map<Reference, {directive: DirectiveT, node: Element | Template}|Element|Template>();
-    const matcher = new DirectiveBinder(selectorMatcher, directives, bindings, references);
+    template: Node[],
+    directiveMatcher: DirectiveMatcher<DirectiveT> | null,
+    foreignMatcher: SelectorlessMatcher<ForeignComponentMeta> | null,
+    directives: MatchedDirectives<DirectiveT>,
+    foreignComponents: Map<Element, ForeignComponentMeta>,
+    eagerDirectives: DirectiveT[],
+    bindings: BindingsMap<DirectiveT>,
+    references: ReferenceMap<DirectiveT>,
+    conflictingHostDirectiveBindings: Map<
+      DirectiveOwner,
+      ConflictingHostDirectiveBinding<DirectiveT>[]
+    >,
+  ): void {
+    const matcher = new DirectiveBinder(
+      directiveMatcher,
+      foreignMatcher,
+      directives,
+      foreignComponents,
+      eagerDirectives,
+      bindings,
+      references,
+      conflictingHostDirectiveBindings,
+    );
     matcher.ingest(template);
-    return {directives, bindings, references};
   }
 
-  private ingest(template: Node[]): void { template.forEach(node => node.visit(this)); }
+  private ingest(template: Node[]): void {
+    template.forEach((node) => node.visit(this));
+  }
 
-  visitElement(element: Element): void { this.visitElementOrTemplate(element.name, element); }
+  visitElement(element: Element): void {
+    this.visitElementOrTemplate(element);
+  }
 
-  visitTemplate(template: Template): void { this.visitElementOrTemplate('ng-template', template); }
+  visitTemplate(template: Template): void {
+    this.visitElementOrTemplate(template);
+  }
 
-  visitElementOrTemplate(elementName: string, node: Element|Template): void {
-    // First, determine the HTML shape of the node for the purpose of directive matching.
-    // Do this by building up a `CssSelector` for the node.
-    const cssSelector = createCssSelector(elementName, getAttrsForDirectiveMatching(node));
+  visitDeferredBlock(deferred: DeferredBlock): void {
+    const wasInDeferBlock = this.isInDeferBlock;
+    this.isInDeferBlock = true;
+    deferred.children.forEach((child) => child.visit(this));
+    this.isInDeferBlock = wasInDeferBlock;
 
-    // Next, use the `SelectorMatcher` to get the list of directives on the node.
-    const directives: DirectiveT[] = [];
-    this.matcher.match(cssSelector, (_, directive) => directives.push(directive));
-    if (directives.length > 0) {
-      this.directives.set(node, directives);
+    deferred.placeholder?.visit(this);
+    deferred.loading?.visit(this);
+    deferred.error?.visit(this);
+  }
+
+  visitDeferredBlockPlaceholder(block: DeferredBlockPlaceholder): void {
+    block.children.forEach((child) => child.visit(this));
+  }
+
+  visitDeferredBlockError(block: DeferredBlockError): void {
+    block.children.forEach((child) => child.visit(this));
+  }
+
+  visitDeferredBlockLoading(block: DeferredBlockLoading): void {
+    block.children.forEach((child) => child.visit(this));
+  }
+
+  visitBoundaryBlock(block: BoundaryBlock): void {
+    block.children.forEach((child) => child.visit(this));
+    block.errorBlocks.forEach((node) => node.visit(this));
+  }
+
+  visitBoundaryErrorBlock(block: BoundaryErrorBlock): void {
+    block.children.forEach((child) => child.visit(this));
+  }
+
+  visitSwitchBlock(block: SwitchBlock) {
+    block.groups.forEach((node) => node.visit(this));
+  }
+
+  visitSwitchBlockCase(block: SwitchBlockCase) {
+    // DirectiveBinder does not visit expressions
+  }
+
+  visitSwitchBlockCaseGroup(block: SwitchBlockCaseGroup) {
+    block.children.forEach((node) => node.visit(this));
+  }
+
+  visitSwitchExhaustiveCheck(block: SwitchExhaustiveCheck) {}
+
+  visitForLoopBlock(block: ForLoopBlock) {
+    block.item.visit(this);
+    block.contextVariables.forEach((v) => v.visit(this));
+    block.children.forEach((node) => node.visit(this));
+    block.empty?.visit(this);
+  }
+
+  visitForLoopBlockEmpty(block: ForLoopBlockEmpty) {
+    block.children.forEach((node) => node.visit(this));
+  }
+
+  visitIfBlock(block: IfBlock) {
+    block.branches.forEach((node) => node.visit(this));
+  }
+
+  visitIfBlockBranch(block: IfBlockBranch) {
+    block.expressionAlias?.visit(this);
+    block.children.forEach((node) => node.visit(this));
+  }
+
+  visitContent(content: Content): void {
+    content.children.forEach((child) => child.visit(this));
+  }
+
+  visitContentBlock(block: ContentBlock): void {
+    block.children.forEach((child) => child.visit(this));
+  }
+
+  private visitElementOrTemplate(node: Element | Template): void {
+    const matchedDirectives: DirectiveT[] = [];
+
+    if (this.directiveMatcher !== null) {
+      const cssSelector = createCssSelectorFromNode(node);
+      this.directiveMatcher.match(cssSelector, (_, results) => matchedDirectives.push(...results));
+      this.trackSelectorBasedBindingsAndDirectives(node, matchedDirectives);
+    } else {
+      node.references.forEach((ref) => {
+        if (ref.value.trim() === '') {
+          this.references.set(ref, node);
+        }
+      });
     }
 
+    if (this.foreignMatcher && node instanceof Element) {
+      const foreignMatches = this.foreignMatcher.match(node.name);
+      if (foreignMatches.length > 0) {
+        if (matchedDirectives.length > 0) {
+          throw new Error(
+            `Conflict: Element '${node.name}' matches both an Angular directive and a foreign component.`,
+          );
+        }
+        // We assume at most one foreign component matches by name.
+        this.foreignComponents.set(node, foreignMatches[0]);
+      }
+    }
+
+    node.children.forEach((child) => child.visit(this));
+  }
+
+  private trackMatchedDirectives(node: DirectiveOwner, matchedDirectives: DirectiveT[]) {
+    if (matchedDirectives.length > 0) {
+      const directives = this.dedupeAndMergeDirectives(node, matchedDirectives);
+      this.directives.set(node, directives);
+      if (!this.isInDeferBlock) {
+        this.eagerDirectives.push(...directives);
+      }
+    }
+  }
+
+  private dedupeAndMergeDirectives(node: DirectiveOwner, matches: DirectiveT[]): DirectiveT[] {
+    if (matches.length === 0 || matches.every((dir) => dir.matchSource === MatchSource.Selector)) {
+      return matches;
+    }
+
+    const selectorMatches = new Set<string>();
+    const hostDirectives = new Map<string, DirectiveT[]>();
+    const mergedHostDirectives = new Map<string, DirectiveT>();
+
+    for (const dir of matches) {
+      if (dir.matchSource === MatchSource.Selector) {
+        selectorMatches.add(dir.ref.key);
+      } else {
+        if (!hostDirectives.has(dir.ref.key)) {
+          hostDirectives.set(dir.ref.key, []);
+        }
+        hostDirectives.get(dir.ref.key)!.push(dir);
+      }
+    }
+
+    for (const [key, directives] of hostDirectives.entries()) {
+      // Filter out host directives that also matched through the template.
+      if (selectorMatches.has(key)) {
+        continue;
+      }
+
+      if (directives.length === 1) {
+        // Based on the prior loop, we should always have at least one directive.
+        mergedHostDirectives.set(key, directives[0]);
+        continue;
+      }
+
+      const inputs: Record<ClassPropertyName, InputOrOutput> = {};
+      const outputs: Record<ClassPropertyName, InputOrOutput> = {};
+
+      // Merge the bindings for all duplicate host directives.
+      for (const dir of directives) {
+        this.mergeMapping(node, dir, 'input', inputs, dir.inputs);
+        this.mergeMapping(node, dir, 'output', outputs, dir.outputs);
+      }
+
+      mergedHostDirectives.set(key, {
+        ...directives[0],
+        inputs: ClassPropertyMapping.fromMappedObject(inputs),
+        outputs: ClassPropertyMapping.fromMappedObject(outputs),
+      });
+    }
+
+    return matches.reduce((result, dir) => {
+      if (dir.matchSource === MatchSource.Selector) {
+        result.push(dir);
+      } else if (mergedHostDirectives.has(dir.ref.key)) {
+        result.push(mergedHostDirectives.get(dir.ref.key)!);
+        mergedHostDirectives.delete(dir.ref.key);
+      }
+      return result;
+    }, [] as DirectiveT[]);
+  }
+
+  private mergeMapping(
+    node: DirectiveOwner,
+    directive: DirectiveT,
+    kind: 'input' | 'output',
+    accumulator: Record<ClassPropertyName, InputOrOutput>,
+    bindings: ClassPropertyMapping,
+  ) {
+    for (const binding of bindings) {
+      const existing = accumulator[binding.classPropertyName];
+
+      // Untracked binding, track it.
+      if (!existing) {
+        accumulator[binding.classPropertyName] = binding;
+        continue;
+      }
+
+      // If the binding is already tracked, but is equivalent to the existing binding, we can keep it.
+      if (
+        existing.bindingPropertyName === binding.bindingPropertyName &&
+        existing.classPropertyName === binding.classPropertyName &&
+        existing.isSignal === binding.isSignal
+      ) {
+        continue;
+      }
+
+      // Otherwise track the binding as conflicting so it can be reported later.
+      if (!this.conflictingHostDirectiveBindings.has(node)) {
+        this.conflictingHostDirectiveBindings.set(node, []);
+      }
+
+      const conflictsForNode = this.conflictingHostDirectiveBindings.get(node)!;
+      let conflict = conflictsForNode.find(
+        (current) =>
+          current.directive.ref.key === directive.ref.key &&
+          current.kind === kind &&
+          current.classPropertyName === binding.classPropertyName,
+      );
+
+      if (!conflict) {
+        conflict = {
+          directive,
+          kind,
+          classPropertyName: existing.classPropertyName,
+          conflictingAliases: new Set([existing.bindingPropertyName]),
+        };
+        conflictsForNode.push(conflict);
+      }
+
+      conflict.conflictingAliases.add(binding.bindingPropertyName);
+    }
+  }
+
+  private trackSelectorBasedBindingsAndDirectives(
+    node: Element | Template,
+    directives: DirectiveT[],
+  ): void {
+    this.trackMatchedDirectives(node, directives);
+
     // Resolve any references that are created on this node.
-    node.references.forEach(ref => {
-      let dirTarget: DirectiveT|null = null;
+    node.references.forEach((ref) => {
+      let dirTarget: DirectiveT | null = null;
 
       // If the reference expression is empty, then it matches the "primary" directive on the node
       // (if there is one). Otherwise it matches the host node itself (either an element or
       // <ng-template> node).
       if (ref.value.trim() === '') {
         // This could be a reference to a component if there is one.
-        dirTarget = directives.find(dir => dir.isComponent) || null;
+        dirTarget = directives.find((dir) => dir.isComponent) || null;
       } else {
         // This should be a reference to a directive exported via exportAs.
         dirTarget =
-            directives.find(
-                dir => dir.exportAs !== null && dir.exportAs.some(value => value === ref.value)) ||
-            null;
+          directives.find(
+            (dir) => dir.exportAs !== null && dir.exportAs.some((value) => value === ref.value),
+          ) || null;
         // Check if a matching directive was found.
         if (dirTarget === null) {
           // No matching directive was found - this reference points to an unknown target. Leave it
@@ -269,39 +892,39 @@ class DirectiveBinder<DirectiveT extends DirectiveMeta> implements Visitor {
     });
 
     // Associate attributes/bindings on the node with directives or with the node itself.
-    type BoundNode = BoundAttribute | BoundEvent | TextAttribute;
-    const setAttributeBinding =
-        (attribute: BoundNode, ioType: keyof Pick<DirectiveMeta, 'inputs'|'outputs'>) => {
-          const dir = directives.find(dir => dir[ioType].hasOwnProperty(attribute.name));
-          const binding = dir !== undefined ? dir : node;
-          this.bindings.set(attribute, binding);
-        };
+    const setAttributeBinding = (
+      attribute: BoundAttribute | BoundEvent | TextAttribute,
+      ioType: keyof Pick<DirectiveMeta, 'inputs' | 'outputs'>,
+    ) => {
+      const dir = directives.find((dir) => dir[ioType].hasBindingPropertyName(attribute.name));
+      const binding = dir !== undefined ? dir : node;
+      this.bindings.set(attribute, binding);
+    };
 
     // Node inputs (bound attributes) and text attributes can be bound to an
     // input on a directive.
-    node.inputs.forEach(input => setAttributeBinding(input, 'inputs'));
-    node.attributes.forEach(attr => setAttributeBinding(attr, 'inputs'));
+    node.inputs.forEach((input) => setAttributeBinding(input, 'inputs'));
+    node.attributes.forEach((attr) => setAttributeBinding(attr, 'inputs'));
     if (node instanceof Template) {
-      node.templateAttrs.forEach(attr => setAttributeBinding(attr, 'inputs'));
+      node.templateAttrs.forEach((attr) => setAttributeBinding(attr, 'inputs'));
     }
     // Node outputs (bound events) can be bound to an output on a directive.
-    node.outputs.forEach(output => setAttributeBinding(output, 'outputs'));
-
-    // Recurse into the node's children.
-    node.children.forEach(child => child.visit(this));
+    node.outputs.forEach((output) => setAttributeBinding(output, 'outputs'));
   }
 
   // Unused visitors.
-  visitContent(content: Content): void {}
   visitVariable(variable: Variable): void {}
   visitReference(reference: Reference): void {}
   visitTextAttribute(attribute: TextAttribute): void {}
   visitBoundAttribute(attribute: BoundAttribute): void {}
   visitBoundEvent(attribute: BoundEvent): void {}
-  visitBoundAttributeOrEvent(node: BoundAttribute|BoundEvent) {}
+  visitBoundAttributeOrEvent(node: BoundAttribute | BoundEvent) {}
   visitText(text: Text): void {}
   visitBoundText(text: BoundText): void {}
   visitIcu(icu: Icu): void {}
+  visitDeferredTrigger(trigger: DeferredTrigger): void {}
+  visitUnknownBlock(block: UnknownBlock) {}
+  visitLetDeclaration(decl: LetDeclaration) {}
 }
 
 /**
@@ -313,37 +936,28 @@ class DirectiveBinder<DirectiveT extends DirectiveMeta> implements Visitor {
  * Expressions are visited by the superclass `RecursiveAstVisitor`, with custom logic provided
  * by overridden methods from that visitor.
  */
-class TemplateBinder extends RecursiveAstVisitor implements Visitor {
-  private visitNode: (node: Node) => void;
-
-  private pipesUsed: string[] = [];
+class TemplateBinder extends CombinedRecursiveAstVisitor {
+  private visitNode = (node: Node) => node.visit(this);
 
   private constructor(
-      private bindings: Map<AST, Reference|Variable>,
-      private symbols: Map<Reference|Variable, Template>, private usedPipes: Set<string>,
-      private nestingLevel: Map<Template, number>, private scope: Scope,
-      private template: Template|null, private level: number) {
+    private bindings: Map<AST, TemplateEntity>,
+    private symbols: Map<TemplateEntity, ScopedNode>,
+    private usedPipes: Set<string>,
+    private eagerPipes: Set<string>,
+    private deferBlocks: DeferBlockScopes,
+    private nestingLevel: Map<ScopedNode, number>,
+    private scope: Scope,
+    private rootNode: ScopedNode | null,
+    private level: number,
+    private pipes: Map<BindingPipe, DeferredBlock[]>,
+  ) {
     super();
-
-    // Save a bit of processing time by constructing this closure in advance.
-    this.visitNode = (node: Node) => node.visit(this);
-  }
-
-  // This method is defined to reconcile the type of TemplateBinder since both
-  // RecursiveAstVisitor and Visitor define the visit() method in their
-  // interfaces.
-  visit(node: AST|Node, context?: any) {
-    if (node instanceof AST) {
-      node.visit(this, context);
-    } else {
-      node.visit(this);
-    }
   }
 
   /**
    * Process a template and extract metadata about expressions and symbols within.
    *
-   * @param template the nodes of the template to process
+   * @param nodeOrNodes the nodes of the template to process
    * @param scope the `Scope` of the template being processed.
    * @returns three maps which contain metadata about the template: `expressions` which interprets
    * special `AST` nodes in expressions as pointing to references or variables declared within the
@@ -352,127 +966,254 @@ class TemplateBinder extends RecursiveAstVisitor implements Visitor {
    * nesting level (how many levels deep within the template structure the `Template` is), starting
    * at 1.
    */
-  static apply(template: Node[], scope: Scope): {
-    expressions: Map<AST, Reference|Variable>,
-    symbols: Map<Variable|Reference, Template>,
-    nestingLevel: Map<Template, number>,
+  static applyWithScope(
+    nodeOrNodes: ScopedNode | Node[],
+    scope: Scope,
+    expressions: Map<AST, TemplateEntity>,
+    symbols: Map<TemplateEntity, ScopedNode>,
+    nestingLevel: Map<ScopedNode, number>,
     usedPipes: Set<string>,
-  } {
-    const expressions = new Map<AST, Reference|Variable>();
-    const symbols = new Map<Variable|Reference, Template>();
-    const nestingLevel = new Map<Template, number>();
-    const usedPipes = new Set<string>();
+    eagerPipes: Set<string>,
+    deferBlocks: DeferBlockScopes,
+    pipes: Map<BindingPipe, DeferredBlock[]>,
+  ): void {
+    const template = nodeOrNodes instanceof Template ? nodeOrNodes : null;
     // The top-level template has nesting level 0.
     const binder = new TemplateBinder(
-        expressions, symbols, usedPipes, nestingLevel, scope,
-        template instanceof Template ? template : null, 0);
-    binder.ingest(template);
-    return {expressions, symbols, nestingLevel, usedPipes};
+      expressions,
+      symbols,
+      usedPipes,
+      eagerPipes,
+      deferBlocks,
+      nestingLevel,
+      scope,
+      template,
+      0,
+      pipes,
+    );
+    binder.ingest(nodeOrNodes);
   }
 
-  private ingest(template: Template|Node[]): void {
-    if (template instanceof Template) {
+  private ingest(nodeOrNodes: ScopedNode | Node[]): void {
+    if (nodeOrNodes instanceof Template) {
       // For <ng-template>s, process only variables and child nodes. Inputs, outputs, templateAttrs,
       // and references were all processed in the scope of the containing template.
-      template.variables.forEach(this.visitNode);
-      template.children.forEach(this.visitNode);
+      nodeOrNodes.variables.forEach(this.visitNode);
+      nodeOrNodes.children.forEach(this.visitNode);
 
       // Set the nesting level.
-      this.nestingLevel.set(template, this.level);
+      this.nestingLevel.set(nodeOrNodes, this.level);
+    } else if (nodeOrNodes instanceof IfBlockBranch) {
+      if (nodeOrNodes.expressionAlias !== null) {
+        this.visitNode(nodeOrNodes.expressionAlias);
+      }
+      nodeOrNodes.children.forEach(this.visitNode);
+      this.nestingLevel.set(nodeOrNodes, this.level);
+    } else if (nodeOrNodes instanceof ForLoopBlock) {
+      this.visitNode(nodeOrNodes.item);
+      nodeOrNodes.contextVariables.forEach((v) => this.visitNode(v));
+      nodeOrNodes.trackBy?.visit(this);
+      nodeOrNodes.children.forEach(this.visitNode);
+      this.nestingLevel.set(nodeOrNodes, this.level);
+    } else if (nodeOrNodes instanceof DeferredBlock) {
+      if (this.scope.rootNode !== nodeOrNodes) {
+        throw new Error(
+          `Assertion error: resolved incorrect scope for deferred block ${nodeOrNodes}`,
+        );
+      }
+      this.deferBlocks.push([nodeOrNodes, this.scope]);
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+      this.nestingLevel.set(nodeOrNodes, this.level);
+    } else if (nodeOrNodes instanceof BoundaryErrorBlock) {
+      nodeOrNodes.contextVariables.forEach((v) => this.visitNode(v));
+      nodeOrNodes.expression?.visit(this);
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+      this.nestingLevel.set(nodeOrNodes, this.level);
+    } else if (
+      nodeOrNodes instanceof SwitchBlockCaseGroup ||
+      nodeOrNodes instanceof ForLoopBlockEmpty ||
+      nodeOrNodes instanceof DeferredBlockError ||
+      nodeOrNodes instanceof DeferredBlockPlaceholder ||
+      nodeOrNodes instanceof DeferredBlockLoading ||
+      nodeOrNodes instanceof ContentBlock ||
+      nodeOrNodes instanceof BoundaryBlock ||
+      nodeOrNodes instanceof Content
+    ) {
+      nodeOrNodes.children.forEach((node) => node.visit(this));
+      this.nestingLevel.set(nodeOrNodes, this.level);
+    } else if (nodeOrNodes instanceof HostElement) {
+      // Host elements are always at the top level.
+      nodeOrNodes.bindings.forEach(this.visitNode);
+      nodeOrNodes.listeners.forEach(this.visitNode);
+      this.nestingLevel.set(nodeOrNodes, 0);
+    } else if (nodeOrNodes instanceof ArrowFunction) {
+      nodeOrNodes.parameters.forEach((param) => this.symbols.set(param, nodeOrNodes));
+      nodeOrNodes.body.visit(this);
     } else {
       // Visit each node from the top-level template.
-      template.forEach(this.visitNode);
+      nodeOrNodes.forEach(this.visitNode);
     }
   }
 
-  visitElement(element: Element) {
-    // Visit the inputs, outputs, and children of the element.
-    element.inputs.forEach(this.visitNode);
-    element.outputs.forEach(this.visitNode);
-    element.children.forEach(this.visitNode);
-  }
-
-  visitTemplate(template: Template) {
+  override visitTemplate(template: Template) {
     // First, visit inputs, outputs and template attributes of the template node.
     template.inputs.forEach(this.visitNode);
     template.outputs.forEach(this.visitNode);
     template.templateAttrs.forEach(this.visitNode);
-
-    // References are also evaluated in the outer context.
     template.references.forEach(this.visitNode);
 
-    // Next, recurse into the template using its scope, and bumping the nesting level up by one.
-    const childScope = this.scope.getChildScope(template);
-    const binder = new TemplateBinder(
-        this.bindings, this.symbols, this.usedPipes, this.nestingLevel, childScope, template,
-        this.level + 1);
-    binder.ingest(template);
+    // Next, recurse into the template.
+    this.ingestScopedNode(template);
   }
 
-  visitVariable(variable: Variable) {
+  override visitVariable(variable: Variable) {
     // Register the `Variable` as a symbol in the current `Template`.
-    if (this.template !== null) {
-      this.symbols.set(variable, this.template);
+    if (this.rootNode !== null) {
+      this.symbols.set(variable, this.rootNode);
     }
   }
 
-  visitReference(reference: Reference) {
+  override visitReference(reference: Reference) {
     // Register the `Reference` as a symbol in the current `Template`.
-    if (this.template !== null) {
-      this.symbols.set(reference, this.template);
+    if (this.rootNode !== null) {
+      this.symbols.set(reference, this.rootNode);
     }
   }
 
-  // Unused template visitors
+  override visitDeferredBlock(deferred: DeferredBlock) {
+    this.ingestScopedNode(deferred);
+    deferred.triggers.when?.value.visit(this);
+    deferred.prefetchTriggers.when?.value.visit(this);
+    deferred.hydrateTriggers.when?.value.visit(this);
+    deferred.hydrateTriggers.never?.visit(this);
+    deferred.placeholder && this.visitNode(deferred.placeholder);
+    deferred.loading && this.visitNode(deferred.loading);
+    deferred.error && this.visitNode(deferred.error);
+  }
 
-  visitText(text: Text) {}
-  visitContent(content: Content) {}
-  visitTextAttribute(attribute: TextAttribute) {}
-  visitIcu(icu: Icu): void {}
+  override visitDeferredBlockPlaceholder(block: DeferredBlockPlaceholder) {
+    this.ingestScopedNode(block);
+  }
 
-  // The remaining visitors are concerned with processing AST expressions within template bindings
+  override visitDeferredBlockError(block: DeferredBlockError) {
+    this.ingestScopedNode(block);
+  }
 
-  visitBoundAttribute(attribute: BoundAttribute) { attribute.value.visit(this); }
+  override visitDeferredBlockLoading(block: DeferredBlockLoading) {
+    this.ingestScopedNode(block);
+  }
 
-  visitBoundEvent(event: BoundEvent) { event.handler.visit(this); }
+  override visitBoundaryBlock(block: BoundaryBlock) {
+    this.ingestScopedNode(block);
+    block.errorBlocks.forEach((node) => node.visit(this));
+  }
 
-  visitBoundText(text: BoundText) { text.value.visit(this); }
-  visitPipe(ast: BindingPipe, context: any): any {
+  override visitBoundaryErrorBlock(block: BoundaryErrorBlock) {
+    this.ingestScopedNode(block);
+  }
+
+  override visitSwitchBlockCase(block: SwitchBlockCase) {
+    block.expression?.visit(this);
+  }
+
+  override visitSwitchBlockCaseGroup(block: SwitchBlockCaseGroup) {
+    block.cases.forEach((caseNode) => caseNode.visit(this));
+    this.ingestScopedNode(block);
+  }
+
+  override visitSwitchExhaustiveCheck(block: SwitchExhaustiveCheck) {
+    block.expression?.visit(this);
+  }
+
+  override visitForLoopBlock(block: ForLoopBlock) {
+    block.expression.visit(this);
+    this.ingestScopedNode(block);
+    block.empty?.visit(this);
+  }
+
+  override visitForLoopBlockEmpty(block: ForLoopBlockEmpty) {
+    this.ingestScopedNode(block);
+  }
+
+  override visitIfBlockBranch(block: IfBlockBranch) {
+    block.expression?.visit(this);
+    this.ingestScopedNode(block);
+  }
+
+  override visitContent(content: Content) {
+    this.ingestScopedNode(content);
+  }
+
+  override visitContentBlock(block: ContentBlock) {
+    this.ingestScopedNode(block);
+  }
+
+  override visitLetDeclaration(decl: LetDeclaration) {
+    super.visitLetDeclaration(decl);
+
+    if (this.rootNode !== null) {
+      this.symbols.set(decl, this.rootNode);
+    }
+  }
+
+  override visitPipe(ast: BindingPipe, context: any): any {
     this.usedPipes.add(ast.name);
+    if (!this.scope.isDeferred) {
+      this.eagerPipes.add(ast.name);
+    }
+    this.pipes.set(ast, this.scope.getEnclosingDeferBlocks());
     return super.visitPipe(ast, context);
   }
 
   // These five types of AST expressions can refer to expression roots, which could be variables
   // or references in the current scope.
 
-  visitPropertyRead(ast: PropertyRead, context: any): any {
-    this.maybeMap(context, ast, ast.name);
+  override visitPropertyRead(ast: PropertyRead, context: any): any {
+    this.maybeMap(ast, ast.name);
     return super.visitPropertyRead(ast, context);
   }
 
-  visitSafePropertyRead(ast: SafePropertyRead, context: any): any {
-    this.maybeMap(context, ast, ast.name);
+  override visitSafePropertyRead(ast: SafePropertyRead, context: any): any {
+    this.maybeMap(ast, ast.name);
     return super.visitSafePropertyRead(ast, context);
   }
 
-  visitPropertyWrite(ast: PropertyWrite, context: any): any {
-    this.maybeMap(context, ast, ast.name);
-    return super.visitPropertyWrite(ast, context);
+  override visitArrowFunction(ast: ArrowFunction): void {
+    // Arrow functions introduce a new scope for their parameters. Note that they don't
+    // create a new view so the binder for the body stays at the same nesting level.
+    const binder = new TemplateBinder(
+      this.bindings,
+      this.symbols,
+      this.usedPipes,
+      this.eagerPipes,
+      this.deferBlocks,
+      this.nestingLevel,
+      this.scope.getOrCreateArrowFunctionScope(ast),
+      ast,
+      this.level,
+      this.pipes,
+    );
+    binder.ingest(ast);
   }
 
-  visitMethodCall(ast: MethodCall, context: any): any {
-    this.maybeMap(context, ast, ast.name);
-    return super.visitMethodCall(ast, context);
+  private ingestScopedNode(node: ScopedNode) {
+    const childScope = this.scope.getChildScope(node);
+    const binder = new TemplateBinder(
+      this.bindings,
+      this.symbols,
+      this.usedPipes,
+      this.eagerPipes,
+      this.deferBlocks,
+      this.nestingLevel,
+      childScope,
+      node,
+      this.level + 1,
+      this.pipes,
+    );
+    binder.ingest(node);
   }
 
-  visitSafeMethodCall(ast: SafeMethodCall, context: any): any {
-    this.maybeMap(context, ast, ast.name);
-    return super.visitSafeMethodCall(ast, context);
-  }
-
-  private maybeMap(
-      scope: Scope, ast: PropertyRead|SafePropertyRead|PropertyWrite|MethodCall|SafeMethodCall,
-      name: string): void {
+  private maybeMap(ast: PropertyRead | SafePropertyRead, name: string): void {
     // If the receiver of the expression isn't the `ImplicitReceiver`, this isn't the root of an
     // `AST` expression that maps to a `Variable` or `Reference`.
     if (!(ast.receiver instanceof ImplicitReceiver)) {
@@ -481,7 +1222,7 @@ class TemplateBinder extends RecursiveAstVisitor implements Visitor {
 
     // Check whether the name exists in the current scope. If so, map it. Otherwise, the name is
     // probably a property on the top-level component context.
-    let target = this.scope.lookup(name);
+    const target = this.scope.lookup(name);
     if (target !== null) {
       this.bindings.set(ast, target);
     }
@@ -493,46 +1234,259 @@ class TemplateBinder extends RecursiveAstVisitor implements Visitor {
  *
  * See `BoundTarget` for documentation on the individual methods.
  */
-export class R3BoundTarget<DirectiveT extends DirectiveMeta> implements BoundTarget<DirectiveT> {
-  constructor(
-      readonly target: Target, private directives: Map<Element|Template, DirectiveT[]>,
-      private bindings: Map<BoundAttribute|BoundEvent|TextAttribute, DirectiveT|Element|Template>,
-      private references:
-          Map<BoundAttribute|BoundEvent|Reference|TextAttribute,
-              {directive: DirectiveT, node: Element|Template}|Element|Template>,
-      private exprTargets: Map<AST, Reference|Variable>,
-      private symbols: Map<Reference|Variable, Template>,
-      private nestingLevel: Map<Template, number>, private usedPipes: Set<string>) {}
+class R3BoundTarget<DirectiveT extends DirectiveMeta> implements BoundTarget<DirectiveT> {
+  /** Deferred blocks, ordered as they appear in the template. */
+  private deferredBlocks: DeferredBlock[];
 
-  getDirectivesOfNode(node: Element|Template): DirectiveT[]|null {
+  /** Map of deferred blocks to their scope. */
+  private deferredScopes: Map<DeferredBlock, Scope>;
+
+  constructor(
+    readonly target: Target<DirectiveT>,
+    private directives: MatchedDirectives<DirectiveT>,
+    private foreignComponents: Map<Element, ForeignComponentMeta>,
+    private eagerDirectives: DirectiveT[],
+    private bindings: BindingsMap<DirectiveT>,
+    private references: ReferenceMap<DirectiveT>,
+    private exprTargets: Map<AST, TemplateEntity>,
+    private symbols: Map<TemplateEntity, ScopedNode>,
+    private nestingLevel: Map<ScopedNode, number>,
+    private scopedNodeEntities: ScopedNodeEntities,
+    private usedPipes: Set<string>,
+    private eagerPipes: Set<string>,
+    rawDeferred: DeferBlockScopes,
+    private pipes: Map<BindingPipe, DeferredBlock[]>,
+    private conflictingHostDirectiveBindings: Map<
+      DirectiveOwner,
+      ConflictingHostDirectiveBinding<DirectiveT>[]
+    >,
+  ) {
+    this.deferredBlocks = rawDeferred.map((current) => current[0]);
+    this.deferredScopes = new Map(rawDeferred);
+  }
+
+  getEntitiesInScope(node: ScopedNode | null): ReadonlySet<TemplateEntity> {
+    return this.scopedNodeEntities.get(node) ?? new Set();
+  }
+
+  getDirectivesOfNode(node: DirectiveOwner): DirectiveT[] | null {
     return this.directives.get(node) || null;
   }
 
-  getReferenceTarget(ref: Reference): {directive: DirectiveT, node: Element|Template}|Element
-      |Template|null {
+  getForeignComponent(element: Element): ForeignComponentMeta | null {
+    return this.foreignComponents.get(element) || null;
+  }
+
+  getReferenceTarget(ref: Reference): ReferenceTarget<DirectiveT> | null {
     return this.references.get(ref) || null;
   }
 
-  getConsumerOfBinding(binding: BoundAttribute|BoundEvent|TextAttribute): DirectiveT|Element
-      |Template|null {
+  getConsumerOfBinding(
+    binding: BoundAttribute | BoundEvent | TextAttribute,
+  ): DirectiveT | Element | Template | null {
     return this.bindings.get(binding) || null;
   }
 
-  getExpressionTarget(expr: AST): Reference|Variable|null {
+  getExpressionTarget(expr: AST): TemplateEntity | null {
     return this.exprTargets.get(expr) || null;
   }
 
-  getTemplateOfSymbol(symbol: Reference|Variable): Template|null {
+  getDefinitionNodeOfSymbol(symbol: TemplateEntity): ScopedNode | null {
     return this.symbols.get(symbol) || null;
   }
 
-  getNestingLevel(template: Template): number { return this.nestingLevel.get(template) || 0; }
+  getNestingLevel(node: ScopedNode): number {
+    return this.nestingLevel.get(node) || 0;
+  }
 
   getUsedDirectives(): DirectiveT[] {
     const set = new Set<DirectiveT>();
-    this.directives.forEach(dirs => dirs.forEach(dir => set.add(dir)));
+    this.directives.forEach((dirs) => dirs.forEach((dir) => set.add(dir)));
     return Array.from(set.values());
   }
 
-  getUsedPipes(): string[] { return Array.from(this.usedPipes); }
+  getEagerlyUsedDirectives(): DirectiveT[] {
+    const set = new Set<DirectiveT>(this.eagerDirectives);
+    return Array.from(set.values());
+  }
+
+  getUsedPipes(): string[] {
+    return Array.from(this.usedPipes);
+  }
+
+  getEagerlyUsedPipes(): string[] {
+    return Array.from(this.eagerPipes);
+  }
+
+  getDeferBlocks(): DeferredBlock[] {
+    return this.deferredBlocks;
+  }
+
+  getDeferredTriggerTarget(block: DeferredBlock, trigger: DeferredTrigger): Element | null {
+    // Only triggers that refer to DOM nodes can be resolved.
+    if (
+      !(trigger instanceof InteractionDeferredTrigger) &&
+      !(trigger instanceof ViewportDeferredTrigger) &&
+      !(trigger instanceof HoverDeferredTrigger)
+    ) {
+      return null;
+    }
+
+    const name = trigger.reference;
+
+    if (name === null) {
+      let target: Element | null = null;
+
+      if (block.placeholder !== null) {
+        for (const child of block.placeholder.children) {
+          // Skip over comment nodes. Currently by default the template parser doesn't capture
+          // comments, but we have a safeguard here just in case since it can be enabled.
+          if (child instanceof Comment) {
+            continue;
+          }
+
+          // We can only infer the trigger if there's one root element node. Any other
+          // nodes at the root make it so that we can't infer the trigger anymore.
+          if (target !== null) {
+            return null;
+          }
+
+          if (child instanceof Element) {
+            target = child;
+          }
+        }
+      }
+
+      return target;
+    }
+
+    const outsideRef = this.findEntityInScope(block, name);
+
+    // First try to resolve the target in the scope of the main deferred block. Note that we
+    // skip triggers defined inside the main block itself, because they might not exist yet.
+    if (outsideRef instanceof Reference && this.getDefinitionNodeOfSymbol(outsideRef) !== block) {
+      const target = this.getReferenceTarget(outsideRef);
+
+      if (target !== null) {
+        return this.referenceTargetToElement(target);
+      }
+    }
+
+    // If the trigger couldn't be found in the main block, check the
+    // placeholder block which is shown before the main block has loaded.
+    if (block.placeholder !== null) {
+      const refInPlaceholder = this.findEntityInScope(block.placeholder, name);
+      const targetInPlaceholder =
+        refInPlaceholder instanceof Reference ? this.getReferenceTarget(refInPlaceholder) : null;
+
+      if (targetInPlaceholder !== null) {
+        return this.referenceTargetToElement(targetInPlaceholder);
+      }
+    }
+
+    return null;
+  }
+
+  isDeferred(node: DirectiveOwner): boolean {
+    return this.getDeferBlocksOfNode(node).length > 0;
+  }
+
+  getDeferBlocksOfNode(node: DirectiveOwner): DeferredBlock[] {
+    const blocks: DeferredBlock[] = [];
+    for (const block of this.deferredBlocks) {
+      if (!this.deferredScopes.has(block)) {
+        continue;
+      }
+
+      const stack: Scope[] = [this.deferredScopes.get(block)!];
+
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+
+        if (current.elementLikeInScope.has(node)) {
+          blocks.push(block);
+          break;
+        }
+
+        stack.push(...current.childScopes.values());
+      }
+    }
+
+    return blocks;
+  }
+
+  getDeferBlocksOfPipe(ast: BindingPipe): DeferredBlock[] {
+    return this.pipes.get(ast) ?? [];
+  }
+
+  getConflictingHostDirectiveBindings(
+    node: DirectiveOwner,
+  ): ConflictingHostDirectiveBinding<DirectiveT>[] | null {
+    return this.conflictingHostDirectiveBindings.get(node) || null;
+  }
+
+  /**
+   * Finds an entity with a specific name in a scope.
+   * @param rootNode Root node of the scope.
+   * @param name Name of the entity.
+   */
+  private findEntityInScope(rootNode: ScopedNode, name: string): TemplateEntity | null {
+    const entities = this.getEntitiesInScope(rootNode);
+
+    for (const entity of entities) {
+      if (entity.name === name) {
+        return entity;
+      }
+    }
+
+    return null;
+  }
+
+  /** Coerces a `ReferenceTarget` to an `Element`, if possible. */
+  private referenceTargetToElement(target: ReferenceTarget<DirectiveT>): Element | null {
+    if (target instanceof Element) {
+      return target;
+    }
+
+    if (target instanceof Template || target.node instanceof HostElement) {
+      return null;
+    }
+
+    return this.referenceTargetToElement(target.node);
+  }
+}
+
+function extractScopedNodeEntities(rootScope: Scope, templateEntities: ScopedNodeEntities): void {
+  const entityMap = new Map<ScopedNode | null, Map<string, TemplateEntity>>();
+
+  function extractScopeEntities(scope: Scope): Map<string, TemplateEntity> {
+    if (entityMap.has(scope.rootNode)) {
+      return entityMap.get(scope.rootNode)!;
+    }
+
+    const currentEntities = scope.namedEntities;
+
+    let entities: Map<string, TemplateEntity>;
+    if (scope.parentScope !== null) {
+      entities = new Map([...extractScopeEntities(scope.parentScope), ...currentEntities]);
+    } else {
+      entities = new Map(currentEntities);
+    }
+
+    entityMap.set(scope.rootNode, entities);
+    return entities;
+  }
+
+  const scopesToProcess: Scope[] = [rootScope];
+  while (scopesToProcess.length > 0) {
+    const scope = scopesToProcess.pop()!;
+    for (const childScope of scope.childScopes.values()) {
+      scopesToProcess.push(childScope);
+    }
+    extractScopeEntities(scope);
+  }
+
+  for (const [template, entities] of entityMap) {
+    templateEntities.set(template, new Set(entities.values()));
+  }
 }

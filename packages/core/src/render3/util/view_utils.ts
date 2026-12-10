@@ -1,21 +1,42 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {assertDataInRange, assertDefined, assertDomNode, assertGreaterThan, assertLessThan} from '../../util/assert';
-import {assertTNodeForLView} from '../assert';
-import {ACTIVE_INDEX, ActiveIndexFlag, LContainer, TYPE} from '../interfaces/container';
-import {LContext, MONKEY_PATCH_KEY_NAME} from '../interfaces/context';
+import {NotificationSource} from '../../change_detection/scheduling/zoneless_scheduling';
+import {RuntimeError, RuntimeErrorCode} from '../../errors';
+import {
+  assertDefined,
+  assertGreaterThan,
+  assertGreaterThanOrEqual,
+  assertIndexInRange,
+  assertLessThan,
+} from '../../util/assert';
+import {assertLView, assertTNode, assertTNodeForLView} from '../assert';
+import {LContainer, TYPE} from '../interfaces/container';
 import {TConstants, TNode} from '../interfaces/node';
-import {RNode, isProceduralRenderer} from '../interfaces/renderer';
-import {isLContainer, isLView} from '../interfaces/type_checks';
-import {FLAGS, HEADER_OFFSET, HOST, LView, LViewFlags, PARENT, PREORDER_HOOK_FLAGS, RENDERER, TData, TView} from '../interfaces/view';
-
-
+import {RNode} from '../interfaces/renderer_dom';
+import {isDestroyed, isLContainer, isLView} from '../interfaces/type_checks';
+import {
+  CLEANUP,
+  DECLARATION_VIEW,
+  ENVIRONMENT,
+  FLAGS,
+  HEADER_OFFSET,
+  HOST,
+  LView,
+  LViewFlags,
+  ON_DESTROY_HOOKS,
+  PARENT,
+  PREORDER_HOOK_FLAGS,
+  PreOrderHookFlags,
+  REACTIVE_TEMPLATE_CONSUMER,
+  TData,
+  TView,
+} from '../interfaces/view';
 
 /**
  * For efficiency reasons we often put several different data types (`RNode`, `LView`, `LContainer`)
@@ -49,7 +70,7 @@ export function unwrapRNode(value: RNode | LView | LContainer): RNode {
  * Returns `LView` or `null` if not found.
  * @param value wrapped value of `RNode`, `LView`, `LContainer`
  */
-export function unwrapLView(value: RNode | LView | LContainer): LView|null {
+export function unwrapLView(value: RNode | LView | LContainer): LView | null {
   while (Array.isArray(value)) {
     // This check is same as `isLView()` but we don't call at as we don't want to call
     // `Array.isArray()` twice and give JITer more work for inlining.
@@ -60,25 +81,13 @@ export function unwrapLView(value: RNode | LView | LContainer): LView|null {
 }
 
 /**
- * Returns `LContainer` or `null` if not found.
- * @param value wrapped value of `RNode`, `LView`, `LContainer`
- */
-export function unwrapLContainer(value: RNode | LView | LContainer): LContainer|null {
-  while (Array.isArray(value)) {
-    // This check is same as `isLContainer()` but we don't call at as we don't want to call
-    // `Array.isArray()` twice and give JITer more work for inlining.
-    if (value[TYPE] === true) return value as LContainer;
-    value = value[HOST] as any;
-  }
-  return null;
-}
-
-/**
  * Retrieves an element value from the provided `viewData`, by unwrapping
  * from any containers, component views, or style contexts.
  */
 export function getNativeByIndex(index: number, lView: LView): RNode {
-  return unwrapRNode(lView[index + HEADER_OFFSET]);
+  ngDevMode && assertIndexInRange(lView, index);
+  ngDevMode && assertGreaterThanOrEqual(index, HEADER_OFFSET, 'Expected to be past HEADER_OFFSET');
+  return unwrapRNode(lView[index]);
 }
 
 /**
@@ -91,9 +100,8 @@ export function getNativeByIndex(index: number, lView: LView): RNode {
  */
 export function getNativeByTNode(tNode: TNode, lView: LView): RNode {
   ngDevMode && assertTNodeForLView(tNode, lView);
-  ngDevMode && assertDataInRange(lView, tNode.index);
+  ngDevMode && assertIndexInRange(lView, tNode.index);
   const node: RNode = unwrapRNode(lView[tNode.index]);
-  ngDevMode && !isProceduralRenderer(lView[RENDERER]) && assertDomNode(node);
   return node;
 }
 
@@ -105,54 +113,48 @@ export function getNativeByTNode(tNode: TNode, lView: LView): RNode {
  * @param tNode
  * @param lView
  */
-export function getNativeByTNodeOrNull(tNode: TNode, lView: LView): RNode|null {
-  const index = tNode.index;
+export function getNativeByTNodeOrNull(tNode: TNode | null, lView: LView): RNode | null {
+  const index = tNode === null ? -1 : tNode.index;
   if (index !== -1) {
-    ngDevMode && assertTNodeForLView(tNode, lView);
-    const node: RNode|null = unwrapRNode(lView[index]);
-    ngDevMode && node !== null && !isProceduralRenderer(lView[RENDERER]) && assertDomNode(node);
+    ngDevMode && assertTNodeForLView(tNode!, lView);
+    const node: RNode | null = unwrapRNode(lView[index]);
     return node;
   }
   return null;
 }
 
-
+// fixme(misko): The return Type should be `TNode|null`
 export function getTNode(tView: TView, index: number): TNode {
   ngDevMode && assertGreaterThan(index, -1, 'wrong index for TNode');
   ngDevMode && assertLessThan(index, tView.data.length, 'wrong index for TNode');
-  return tView.data[index + HEADER_OFFSET] as TNode;
+  const tNode = tView.data[index] as TNode;
+  ngDevMode && tNode !== null && assertTNode(tNode);
+  return tNode;
 }
 
 /** Retrieves a value from any `LView` or `TData`. */
 export function load<T>(view: LView | TData, index: number): T {
-  ngDevMode && assertDataInRange(view, index + HEADER_OFFSET);
-  return view[index + HEADER_OFFSET];
+  ngDevMode && assertIndexInRange(view, index);
+  return view[index];
+}
+
+/** Store a value in the `data` at a given `index`. */
+export function store<T>(tView: TView, lView: LView, index: number, value: T): void {
+  // We don't store any static data for local variables, so the first time
+  // we see the template, we should store as null to avoid a sparse array
+  if (index >= tView.data.length) {
+    tView.data[index] = null;
+    tView.blueprint[index] = null;
+  }
+  lView[index] = value;
 }
 
 export function getComponentLViewByIndex(nodeIndex: number, hostView: LView): LView {
   // Could be an LView or an LContainer. If LContainer, unwrap to find LView.
-  ngDevMode && assertDataInRange(hostView, nodeIndex);
+  ngDevMode && assertIndexInRange(hostView, nodeIndex);
   const slotValue = hostView[nodeIndex];
   const lView = isLView(slotValue) ? slotValue : slotValue[HOST];
   return lView;
-}
-
-
-/**
- * Returns the monkey-patch value data present on the target (which could be
- * a component, directive or a DOM node).
- */
-export function readPatchedData(target: any): LView|LContext|null {
-  ngDevMode && assertDefined(target, 'Target expected');
-  return target[MONKEY_PATCH_KEY_NAME] || null;
-}
-
-export function readPatchedLView(target: any): LView|null {
-  const value = readPatchedData(target);
-  if (value) {
-    return Array.isArray(value) ? value : (value as LContext).lView;
-  }
-  return null;
 }
 
 /** Checks whether a given view is in creation mode */
@@ -176,9 +178,19 @@ export function viewAttachedToContainer(view: LView): boolean {
 }
 
 /** Returns a constant from `TConstants` instance. */
-export function getConstant<T>(consts: TConstants | null, index: number | null | undefined): T|
-    null {
-  return consts === null || index == null ? null : consts[index] as unknown as T;
+export function getConstant<T>(consts: TConstants | null, index: null | undefined): null;
+export function getConstant<T>(consts: TConstants, index: number): T | null;
+export function getConstant<T>(
+  consts: TConstants | null,
+  index: number | null | undefined,
+): T | null;
+export function getConstant<T>(
+  consts: TConstants | null,
+  index: number | null | undefined,
+): T | null {
+  if (index === null || index === undefined) return null;
+  ngDevMode && assertIndexInRange(consts!, index);
+  return consts![index] as unknown as T;
 }
 
 /**
@@ -186,13 +198,168 @@ export function getConstant<T>(consts: TConstants | null, index: number | null |
  * @param lView the LView on which the flags are reset
  */
 export function resetPreOrderHookFlags(lView: LView) {
-  lView[PREORDER_HOOK_FLAGS] = 0;
+  lView[PREORDER_HOOK_FLAGS] = 0 as PreOrderHookFlags;
 }
 
-export function getLContainerActiveIndex(lContainer: LContainer) {
-  return lContainer[ACTIVE_INDEX] >> ActiveIndexFlag.SHIFT;
+/**
+ * Adds the `RefreshView` flag from the lView and updates HAS_CHILD_VIEWS_TO_REFRESH flag of
+ * parents.
+ */
+export function markViewForRefresh(lView: LView) {
+  if (lView[FLAGS] & LViewFlags.RefreshView) {
+    return;
+  }
+  lView[FLAGS] |= LViewFlags.RefreshView;
+  if (viewAttachedToChangeDetector(lView)) {
+    markAncestorsForTraversal(lView);
+  }
 }
 
-export function setLContainerActiveIndex(lContainer: LContainer, index: number) {
-  lContainer[ACTIVE_INDEX] = index << ActiveIndexFlag.SHIFT;
+/**
+ * Walks up the LView hierarchy.
+ * @param nestingLevel Number of times to walk up in hierarchy.
+ * @param currentView View from which to start the lookup.
+ */
+export function walkUpViews(nestingLevel: number, currentView: LView): LView {
+  while (nestingLevel > 0) {
+    ngDevMode &&
+      assertDefined(
+        currentView[DECLARATION_VIEW],
+        'Declaration view should be defined if nesting level is greater than 0.',
+      );
+    currentView = currentView[DECLARATION_VIEW]!;
+    nestingLevel--;
+  }
+  return currentView;
+}
+
+export function requiresRefreshOrTraversal(lView: LView) {
+  return !!(
+    lView[FLAGS] & (LViewFlags.RefreshView | LViewFlags.HasChildViewsToRefresh) ||
+    lView[REACTIVE_TEMPLATE_CONSUMER]?.dirty
+  );
+}
+
+/**
+ * Updates the `HasChildViewsToRefresh` flag on the parents of the `LView` as well as the
+ * parents above.
+ */
+export function updateAncestorTraversalFlagsOnAttach(lView: LView) {
+  lView[ENVIRONMENT].changeDetectionScheduler?.notify(NotificationSource.ViewAttached);
+  if (lView[FLAGS] & LViewFlags.Dirty) {
+    lView[FLAGS] |= LViewFlags.RefreshView;
+  }
+  if (requiresRefreshOrTraversal(lView)) {
+    markAncestorsForTraversal(lView);
+  }
+}
+
+/**
+ * Ensures views above the given `lView` are traversed during change detection even when they are
+ * not dirty.
+ *
+ * This is done by setting the `HAS_CHILD_VIEWS_TO_REFRESH` flag up to the root, stopping when the
+ * flag is already `true` or the `lView` is detached.
+ */
+export function markAncestorsForTraversal(lView: LView) {
+  lView[ENVIRONMENT].changeDetectionScheduler?.notify(NotificationSource.MarkAncestorsForTraversal);
+  let parent = getLViewParent(lView);
+  while (parent !== null) {
+    // We stop adding markers to the ancestors once we reach one that already has the marker. This
+    // is to avoid needlessly traversing all the way to the root when the marker already exists.
+    if (parent[FLAGS] & LViewFlags.HasChildViewsToRefresh) {
+      break;
+    }
+
+    parent[FLAGS] |= LViewFlags.HasChildViewsToRefresh;
+    if (!viewAttachedToChangeDetector(parent)) {
+      break;
+    }
+    parent = getLViewParent(parent);
+  }
+}
+
+/**
+ * Stores a LView-specific destroy callback.
+ */
+export function storeLViewOnDestroy(lView: LView, onDestroyCallback: () => void) {
+  if (isDestroyed(lView)) {
+    throw new RuntimeError(
+      RuntimeErrorCode.VIEW_ALREADY_DESTROYED,
+      ngDevMode && 'View has already been destroyed.',
+    );
+  }
+  if (lView[ON_DESTROY_HOOKS] === null) {
+    lView[ON_DESTROY_HOOKS] = [];
+  }
+  lView[ON_DESTROY_HOOKS].push(onDestroyCallback);
+}
+
+/**
+ * Removes previously registered LView-specific destroy callback.
+ */
+export function removeLViewOnDestroy(lView: LView, onDestroyCallback: () => void) {
+  if (lView[ON_DESTROY_HOOKS] === null) return;
+
+  const destroyCBIdx = lView[ON_DESTROY_HOOKS].indexOf(onDestroyCallback);
+  if (destroyCBIdx !== -1) {
+    lView[ON_DESTROY_HOOKS].splice(destroyCBIdx, 1);
+  }
+}
+
+/**
+ * Gets the parent LView of the passed LView, if the PARENT is an LContainer, will get the parent of
+ * that LContainer, which is an LView
+ * @param lView the lView whose parent to get
+ */
+export function getLViewParent(lView: LView): LView | null {
+  ngDevMode && assertLView(lView);
+  const parent = lView[PARENT];
+  return isLContainer(parent) ? parent[PARENT] : parent;
+}
+
+export function getOrCreateLViewCleanup(view: LView): any[] {
+  // top level variables should not be exported for performance reasons (PERF_NOTES.md)
+  return (view[CLEANUP] ??= []);
+}
+
+export function getOrCreateTViewCleanup(tView: TView): any[] {
+  return (tView.cleanup ??= []);
+}
+
+/**
+ * Saves context for this cleanup function in LView.cleanupInstances.
+ *
+ * On the first template pass, saves in TView:
+ * - Cleanup function
+ * - Index of context we just saved in LView.cleanupInstances
+ */
+export function storeCleanupWithContext(
+  tView: TView,
+  lView: LView,
+  context: any,
+  cleanupFn: Function,
+): void {
+  const lCleanup = getOrCreateLViewCleanup(lView);
+
+  // Historically the `storeCleanupWithContext` was used to register both framework-level and
+  // user-defined cleanup callbacks, but over time those two types of cleanups were separated.
+  // This dev mode checks assures that user-level cleanup callbacks are _not_ stored in data
+  // structures reserved for framework-specific hooks.
+  ngDevMode &&
+    assertDefined(
+      context,
+      'Cleanup context is mandatory when registering framework-level destroy hooks',
+    );
+  lCleanup.push(context);
+
+  if (tView.firstCreatePass) {
+    getOrCreateTViewCleanup(tView).push(cleanupFn, lCleanup.length - 1);
+  } else {
+    // Make sure that no new framework-level cleanup functions are registered after the first
+    // template pass is done (and TView data structures are meant to fully constructed).
+    if (ngDevMode) {
+      Object.freeze(getOrCreateTViewCleanup(tView));
+    }
+  }
 }

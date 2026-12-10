@@ -1,63 +1,246 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-// clang-format off
+// we reexport these symbols just so that they are retained during the dead code elimination
+// performed by rollup while it's creating fesm files.
+//
+// no code actually imports these symbols from the @angular/core entry point
 export {
-  ɵɵattribute,
-  ɵɵattributeInterpolate1,
-  ɵɵattributeInterpolate2,
-  ɵɵattributeInterpolate3,
-  ɵɵattributeInterpolate4,
-  ɵɵattributeInterpolate5,
-  ɵɵattributeInterpolate6,
-  ɵɵattributeInterpolate7,
-  ɵɵattributeInterpolate8,
-  ɵɵattributeInterpolateV,
-  ɵɵdefineComponent,
-  ɵɵdefineDirective,
-  ɵɵdefinePipe,
-  ɵɵdefineNgModule,
-  detectChanges as ɵdetectChanges,
-  renderComponent as ɵrenderComponent,
+  Framework as ɵFramework,
+  Profiler as ɵProfiler,
+  ProfilerEvent as ɵProfilerEvent,
+  type DebugSignalGraph as ɵDebugSignalGraph,
+  type DebugSignalGraphEdge as ɵDebugSignalGraphEdge,
+  type DebugSignalGraphNode as ɵDebugSignalGraphNode,
+} from '../primitives/devtools';
+export {compileNgModuleFactory as ɵcompileNgModuleFactory} from './application/application_ngmodule_factory_compiler';
+export {injectChangeDetectorRef as ɵinjectChangeDetectorRef} from './change_detection/change_detector_ref';
+export {createInjector as ɵcreateInjector} from './di/create_injector';
+export {
+  isInjectable as ɵisInjectable,
+  NG_INJ_DEF as ɵNG_INJ_DEF,
+  NG_PROV_DEF as ɵNG_PROV_DEF,
+} from './di/interface/defs';
+export {ɵɵenableIncrementalHydrationRuntime} from './hydration/incremental_runtime';
+export {
+  setAllowDuplicateNgModuleIdsForTest as ɵsetAllowDuplicateNgModuleIdsForTest,
+  registerNgModuleType as ɵɵregisterNgModuleType,
+} from './linker/ng_module_registration';
+export {
+  NgModuleDef as ɵNgModuleDef,
+  NgModuleTransitiveScopes as ɵNgModuleTransitiveScopes,
+} from './metadata/ng_module_def';
+export {AfterRenderManager as ɵAfterRenderManager} from './render3/after_render/manager';
+export {inferTagNameFromDefinition as ɵinferTagNameFromDefinition} from './render3/component_ref';
+export {getLContext as ɵgetLContext} from './render3/context_discovery';
+export {getComponentInstanceDeepLinkId as ɵgetComponentInstanceDeepLinkId} from './render3/debug/chrome_dev_tools_performance';
+export {depsTracker as ɵdepsTracker} from './render3/deps_tracker/deps_tracker';
+export {
+  NG_COMP_DEF as ɵNG_COMP_DEF,
+  NG_DIR_DEF as ɵNG_DIR_DEF,
+  NG_ELEMENT_ID as ɵNG_ELEMENT_ID,
+  NG_MOD_DEF as ɵNG_MOD_DEF,
+  NG_PIPE_DEF as ɵNG_PIPE_DEF,
+} from './render3/fields';
+export {
+  AcxChangeDetectionStrategy as ɵAcxChangeDetectionStrategy,
+  AcxComponentDebugMetadata as ɵAcxComponentDebugMetadata,
+  AcxDirectiveDebugMetadata as ɵAcxDirectiveDebugMetadata,
+  AcxViewEncapsulation as ɵAcxViewEncapsulation,
+  AngularComponentDebugMetadata as ɵAngularComponentDebugMetadata,
+  AngularDirectiveDebugMetadata as ɵAngularDirectiveDebugMetadata,
   AttributeMarker as ɵAttributeMarker,
+  BaseDirectiveDebugMetadata as ɵBaseDirectiveDebugMetadata,
+  ComponentDef as ɵComponentDef,
   ComponentType as ɵComponentType,
+  ControlDirectiveHost as ɵControlDirectiveHost,
+  CssSelectorList as ɵCssSelectorList,
+  ɵDEFER_BLOCK_CONFIG,
+  ɵDEFER_BLOCK_DEPENDENCY_INTERCEPTOR,
+  ɵDeferBlockDependencyInterceptor,
+  DirectiveDebugMetadata as ɵDirectiveDebugMetadata,
+  DirectiveDef as ɵDirectiveDef,
+  DirectiveType as ɵDirectiveType,
+  getDirectives as ɵgetDirectives,
+  getHostElement as ɵgetHostElement,
+  ɵgetUnknownElementStrictMode,
+  ɵgetUnknownPropertyStrictMode,
+  NgModuleFactory as ɵNgModuleFactory,
+  NgModuleType as ɵNgModuleType,
+  NO_CHANGE as ɵNO_CHANGE,
+  PipeDef as ɵPipeDef,
   ComponentFactory as ɵRender3ComponentFactory,
   ComponentRef as ɵRender3ComponentRef,
-  DirectiveType as ɵDirectiveType,
-  RenderFlags as ɵRenderFlags,
-  ɵɵdirectiveInject,
-  ɵɵinjectAttribute,
-  ɵɵinjectPipeChangeDetectorRef,
-  ɵɵinvalidFactory,
-  ɵɵgetFactoryOf,
-  ɵɵgetInheritedFactory,
-  ɵɵsetComponentScope,
-  ɵɵsetNgModuleScope,
-  ɵɵtemplateRefExtractor,
-  ɵɵProvidersFeature,
-  ɵɵCopyDefinitionFeature,
-  ɵɵInheritDefinitionFeature,
-  ɵɵNgOnChangesFeature,
-  LifecycleHooksFeature as ɵLifecycleHooksFeature,
-  NgModuleType as ɵNgModuleType,
   NgModuleRef as ɵRender3NgModuleRef,
-  CssSelectorList as ɵCssSelectorList,
-  markDirty as ɵmarkDirty,
-  NgModuleFactory as ɵNgModuleFactory,
-  NO_CHANGE as ɵNO_CHANGE,
-  ɵɵcontainer,
-  ɵɵnextContext,
+  RenderFlags as ɵRenderFlags,
+  ɵsetClassDebugInfo,
+  setClassMetadata as ɵsetClassMetadata,
+  setClassMetadataAsync as ɵsetClassMetadataAsync,
+  ɵsetUnknownElementStrictMode,
+  ɵsetUnknownPropertyStrictMode,
+  store as ɵstore,
+  WizComponentDebugMetadata as ɵWizComponentDebugMetadata,
+  ɵɵadvance,
+  ɵɵanimateEnter,
+  ɵɵanimateEnterListener,
+  ɵɵanimateLeave,
+  ɵɵanimateLeaveListener,
+  ɵɵariaProperty,
+  ɵɵarrowFunction,
+  ɵɵattachSourceLocations,
+  ɵɵattribute,
+  ɵɵboundaryCreate,
+  ɵɵboundaryUpdate,
+  ɵɵclassMap,
+  ɵɵclassProp,
+  ɵɵComponentDeclaration,
+  ɵɵcomponentInstance,
+  ɵɵconditional,
+  ɵɵconditionalBranchCreate,
+  ɵɵconditionalCreate,
+  ɵɵcontentQuery,
+  ɵɵcontentQuerySignal,
+  ɵɵcontrol,
+  ɵɵcontrolCreate,
+  ɵɵControlFeature,
+  ɵɵdeclareLet,
+  ɵɵdefer,
+  ɵɵdeferEnableTimerScheduling,
+  ɵɵdeferHydrateNever,
+  ɵɵdeferHydrateOnHover,
+  ɵɵdeferHydrateOnIdle,
+  ɵɵdeferHydrateOnImmediate,
+  ɵɵdeferHydrateOnInteraction,
+  ɵɵdeferHydrateOnTimer,
+  ɵɵdeferHydrateOnViewport,
+  ɵɵdeferHydrateWhen,
+  ɵɵdeferOnHover,
+  ɵɵdeferOnIdle,
+  ɵɵdeferOnImmediate,
+  ɵɵdeferOnInteraction,
+  ɵɵdeferOnTimer,
+  ɵɵdeferOnViewport,
+  ɵɵdeferPrefetchOnHover,
+  ɵɵdeferPrefetchOnIdle,
+  ɵɵdeferPrefetchOnImmediate,
+  ɵɵdeferPrefetchOnInteraction,
+  ɵɵdeferPrefetchOnTimer,
+  ɵɵdeferPrefetchOnViewport,
+  ɵɵdeferPrefetchWhen,
+  ɵɵdeferWhen,
+  ɵɵdefineComponent,
+  ɵɵdefineDirective,
+  ɵɵdefineNgModule,
+  ɵɵdefinePipe,
+  ɵɵDirectiveDeclaration,
+  ɵɵdirectiveInject,
+  ɵɵdisableBindings,
+  ɵɵdomElement,
+  ɵɵdomElementContainer,
+  ɵɵdomElementContainerEnd,
+  ɵɵdomElementContainerStart,
+  ɵɵdomElementEnd,
+  ɵɵdomElementStart,
+  ɵɵdomListener,
+  ɵɵdomProperty,
+  ɵɵdomTemplate,
+  ɵɵelement,
+  ɵɵelementContainer,
+  ɵɵelementContainerEnd,
+  ɵɵelementContainerStart,
+  ɵɵelementEnd,
   ɵɵelementStart,
+  ɵɵenableBindings,
+  ɵɵExternalStylesFeature,
+  ɵɵFactoryDeclaration,
+  ɵɵforeignComponent,
+  ɵɵforeignContent,
+  ɵɵforeignContentFn,
+  ɵɵgetBoundary,
+  ɵɵgetComponentDepsFactory,
+  ɵɵgetCurrentView,
+  ɵɵgetInheritedFactory,
+  ɵɵgetReplaceMetadataURL,
+  ɵɵHostDirectivesFeature,
+  ɵɵi18n,
+  ɵɵi18nApply,
+  ɵɵi18nAttributes,
+  ɵɵi18nEnd,
+  ɵɵi18nExp,
+  ɵɵi18nPostprocess,
+  ɵɵi18nStart,
+  ɵɵInheritDefinitionFeature,
+  ɵɵinjectAttribute,
+  ɵɵInjectorDeclaration,
+  ɵɵinterpolate,
+  ɵɵinterpolate1,
+  ɵɵinterpolate2,
+  ɵɵinterpolate3,
+  ɵɵinterpolate4,
+  ɵɵinterpolate5,
+  ɵɵinterpolate6,
+  ɵɵinterpolate7,
+  ɵɵinterpolate8,
+  ɵɵinterpolateV,
+  ɵɵinvalidFactory,
+  ɵɵlistener,
+  ɵɵloadQuery,
   ɵɵnamespaceHTML,
   ɵɵnamespaceMathML,
   ɵɵnamespaceSVG,
-  ɵɵelement,
-  ɵɵlistener,
+  ɵɵnextContext,
+  ɵɵNgModuleDeclaration,
+  ɵɵNgOnChangesFeature,
+  ɵɵpipe,
+  ɵɵpipeBind1,
+  ɵɵpipeBind2,
+  ɵɵpipeBind3,
+  ɵɵpipeBind4,
+  ɵɵpipeBindV,
+  ɵɵPipeDeclaration,
+  ɵɵprojection,
+  ɵɵprojectionDef,
+  ɵɵproperty,
+  ɵɵProvidersFeature,
+  ɵɵpureFunction0,
+  ɵɵpureFunction1,
+  ɵɵpureFunction2,
+  ɵɵpureFunction3,
+  ɵɵpureFunction4,
+  ɵɵpureFunction5,
+  ɵɵpureFunction6,
+  ɵɵpureFunction7,
+  ɵɵpureFunction8,
+  ɵɵpureFunctionV,
+  ɵɵqueryAdvance,
+  ɵɵqueryRefresh,
+  ɵɵreadContextLet,
+  ɵɵreference,
+  ɵɵinvalid,
+  ɵɵrepeater,
+  ɵɵrepeaterCreate,
+  ɵɵrepeaterTrackByIdentity,
+  ɵɵrepeaterTrackByIndex,
+  ɵɵreplaceMetadata,
+  ɵɵresetView,
+  ɵɵresolveBody,
+  ɵɵresolveDocument,
+  ɵɵresolveWindow,
+  ɵɵrestoreView,
+  ɵɵsetComponentScope,
+  ɵɵsetNgModuleScope,
+  ɵɵstoreLet,
+  ɵɵstyleMap,
+  ɵɵstyleProp,
+  ɵɵsyntheticHostListener,
+  ɵɵsyntheticHostProperty,
+  ɵɵtemplate,
+  ɵɵtemplateRefExtractor,
   ɵɵtext,
   ɵɵtextInterpolate,
   ɵɵtextInterpolate1,
@@ -69,252 +252,77 @@ export {
   ɵɵtextInterpolate7,
   ɵɵtextInterpolate8,
   ɵɵtextInterpolateV,
-  ɵɵembeddedViewStart,
-  ɵɵprojection,
-  ɵɵpipeBind1,
-  ɵɵpipeBind2,
-  ɵɵpipeBind3,
-  ɵɵpipeBind4,
-  ɵɵpipeBindV,
-  ɵɵpureFunction0,
-  ɵɵpureFunction1,
-  ɵɵpureFunction2,
-  ɵɵpureFunction3,
-  ɵɵpureFunction4,
-  ɵɵpureFunction5,
-  ɵɵpureFunction6,
-  ɵɵpureFunction7,
-  ɵɵpureFunction8,
-  ɵɵpureFunctionV,
-  ɵɵgetCurrentView,
-  getDirectives as ɵgetDirectives,
-  getHostElement as ɵgetHostElement,
-  ɵɵrestoreView,
-  ɵɵcontainerRefreshStart,
-  ɵɵcontainerRefreshEnd,
-  ɵɵqueryRefresh,
+  ɵɵtwoWayBindingSet,
+  ɵɵtwoWayListener,
+  ɵɵtwoWayProperty,
   ɵɵviewQuery,
-  ɵɵstaticViewQuery,
-  ɵɵstaticContentQuery,
-  ɵɵcontentQuery,
-  ɵɵloadQuery,
-  ɵɵelementEnd,
-  ɵɵhostProperty,
-  ɵɵproperty,
-  ɵɵpropertyInterpolate,
-  ɵɵpropertyInterpolate1,
-  ɵɵpropertyInterpolate2,
-  ɵɵpropertyInterpolate3,
-  ɵɵpropertyInterpolate4,
-  ɵɵpropertyInterpolate5,
-  ɵɵpropertyInterpolate6,
-  ɵɵpropertyInterpolate7,
-  ɵɵpropertyInterpolate8,
-  ɵɵpropertyInterpolateV,
-  ɵɵupdateSyntheticHostBinding,
-  ɵɵcomponentHostSyntheticListener,
-  ɵɵprojectionDef,
-  ɵɵreference,
-  ɵɵenableBindings,
-  ɵɵdisableBindings,
-  ɵɵelementContainerStart,
-  ɵɵelementContainerEnd,
-  ɵɵelementContainer,
-  ɵɵstyleMap,
-  ɵɵstyleMapInterpolate1,
-  ɵɵstyleMapInterpolate2,
-  ɵɵstyleMapInterpolate3,
-  ɵɵstyleMapInterpolate4,
-  ɵɵstyleMapInterpolate5,
-  ɵɵstyleMapInterpolate6,
-  ɵɵstyleMapInterpolate7,
-  ɵɵstyleMapInterpolate8,
-  ɵɵstyleMapInterpolateV,
-  ɵɵstyleSanitizer,
-  ɵɵclassMap,
-  ɵɵclassMapInterpolate1,
-  ɵɵclassMapInterpolate2,
-  ɵɵclassMapInterpolate3,
-  ɵɵclassMapInterpolate4,
-  ɵɵclassMapInterpolate5,
-  ɵɵclassMapInterpolate6,
-  ɵɵclassMapInterpolate7,
-  ɵɵclassMapInterpolate8,
-  ɵɵclassMapInterpolateV,
-  ɵɵstyleProp,
-  ɵɵstylePropInterpolate1,
-  ɵɵstylePropInterpolate2,
-  ɵɵstylePropInterpolate3,
-  ɵɵstylePropInterpolate4,
-  ɵɵstylePropInterpolate5,
-  ɵɵstylePropInterpolate6,
-  ɵɵstylePropInterpolate7,
-  ɵɵstylePropInterpolate8,
-  ɵɵstylePropInterpolateV,
-  ɵɵclassProp,
-
-  ɵɵselect,
-  ɵɵadvance,
-  ɵɵtemplate,
-  ɵɵembeddedViewEnd,
-  store as ɵstore,
-  ɵɵpipe,
-  ComponentDef as ɵComponentDef,
-  ɵɵComponentDefWithMeta,
-  ɵɵFactoryDef,
-  DirectiveDef as ɵDirectiveDef,
-  ɵɵDirectiveDefWithMeta,
-  PipeDef as ɵPipeDef,
-  ɵɵPipeDefWithMeta,
-  whenRendered as ɵwhenRendered,
-  ɵɵi18n,
-  ɵɵi18nAttributes,
-  ɵɵi18nExp,
-  ɵɵi18nStart,
-  ɵɵi18nEnd,
-  ɵɵi18nApply,
-  ɵɵi18nPostprocess,
-  setLocaleId as ɵsetLocaleId,
-  setClassMetadata as ɵsetClassMetadata,
-  ɵɵresolveWindow,
-  ɵɵresolveDocument,
-  ɵɵresolveBody,
+  ɵɵviewQuerySignal,
 } from './render3/index';
-
-
+export {CONTAINER_HEADER_OFFSET as ɵCONTAINER_HEADER_OFFSET} from './render3/interfaces/container';
+export {LContext as ɵLContext} from './render3/interfaces/context';
+export {setDocument as ɵsetDocument} from './render3/interfaces/document';
 export {
   compileComponent as ɵcompileComponent,
   compileDirective as ɵcompileDirective,
 } from './render3/jit/directive';
+export {resetJitOptions as ɵresetJitOptions} from './render3/jit/jit_options';
 export {
   compileNgModule as ɵcompileNgModule,
   compileNgModuleDefs as ɵcompileNgModuleDefs,
+  flushModuleScopingQueueAsMuchAsPossible as ɵflushModuleScopingQueueAsMuchAsPossible,
+  generateStandaloneInDeclarationsError as ɵgenerateStandaloneInDeclarationsError,
   patchComponentDefWithScope as ɵpatchComponentDefWithScope,
   resetCompiledComponents as ɵresetCompiledComponents,
-  flushModuleScopingQueueAsMuchAsPossible as ɵflushModuleScopingQueueAsMuchAsPossible,
   transitiveScopesFor as ɵtransitiveScopesFor,
 } from './render3/jit/module';
 export {
-  compilePipe as ɵcompilePipe,
-} from './render3/jit/pipe';
+  FactoryTarget as ɵɵFactoryTarget,
+  ɵɵngDeclareClassMetadata,
+  ɵɵngDeclareClassMetadataAsync,
+  ɵɵngDeclareComponent,
+  ɵɵngDeclareDirective,
+  ɵɵngDeclareFactory,
+  ɵɵngDeclareInjectable,
+  ɵɵngDeclareInjector,
+  ɵɵngDeclareNgModule,
+  ɵɵngDeclarePipe,
+  ɵɵngDeclareService,
+} from './render3/jit/partial';
+export {compilePipe as ɵcompilePipe} from './render3/jit/pipe';
+export {isNgModule as ɵisNgModule} from './render3/jit/util';
+export {getAsyncClassMetadataFn as ɵgetAsyncClassMetadataFn} from './render3/metadata';
 export {
-  resetJitOptions as ɵresetJitOptions,
-} from './render3/jit/jit_options';
-
+  ControlFlowBlock as ɵControlFlowBlock,
+  ControlFlowBlockType as ɵControlFlowBlockType,
+  DeferBlockData as ɵDeferBlockData,
+  ForLoopBlockData as ɵForLoopBlockData,
+} from './render3/util/control_flow_types';
 export {
-  NgModuleDef as ɵNgModuleDef,
-  ɵɵNgModuleDefWithMeta,
-  NgModuleTransitiveScopes as ɵNgModuleTransitiveScopes,
-} from './metadata/ng_module';
-
+  ExternalCoreGlobalUtils as ɵExternalCoreGlobalUtils,
+  FrameworkAgnosticGlobalUtils as ɵFrameworkAgnosticGlobalUtils,
+} from './render3/util/global_utils';
+export {getTransferState as ɵgetTransferState} from './render3/util/transfer_state_utils';
 export {
-  ɵɵsanitizeHtml,
-  ɵɵsanitizeStyle,
-  ɵɵdefaultStyleSanitizer,
-  ɵɵsanitizeScript,
-  ɵɵsanitizeUrl,
-  ɵɵsanitizeResourceUrl,
-  ɵɵsanitizeUrlOrResourceUrl,
-} from './sanitization/sanitization';
-
+  isViewDirty as ɵisViewDirty,
+  markForRefresh as ɵmarkForRefresh,
+  ViewRef as ɵViewRef,
+} from './render3/view_ref';
 export {
   bypassSanitizationTrustHtml as ɵbypassSanitizationTrustHtml,
-  bypassSanitizationTrustStyle as ɵbypassSanitizationTrustStyle,
-  bypassSanitizationTrustScript as ɵbypassSanitizationTrustScript,
-  bypassSanitizationTrustUrl as ɵbypassSanitizationTrustUrl,
   bypassSanitizationTrustResourceUrl as ɵbypassSanitizationTrustResourceUrl,
+  bypassSanitizationTrustScript as ɵbypassSanitizationTrustScript,
+  bypassSanitizationTrustStyle as ɵbypassSanitizationTrustStyle,
+  bypassSanitizationTrustUrl as ɵbypassSanitizationTrustUrl,
 } from './sanitization/bypass';
-
 export {
-  getLContext as ɵgetLContext
-} from './render3/context_discovery';
-
-export {
-  NG_ELEMENT_ID as ɵNG_ELEMENT_ID,
-  NG_COMP_DEF as ɵNG_COMP_DEF,
-  NG_DIR_DEF as ɵNG_DIR_DEF,
-  NG_PIPE_DEF as ɵNG_PIPE_DEF,
-  NG_MOD_DEF as ɵNG_MOD_DEF,
-} from './render3/fields';
-
-export {
-  NG_PROV_DEF as ɵNG_PROV_DEF,
-  NG_INJ_DEF as ɵNG_INJ_DEF,
-} from './di/interface/defs';
-
-export {
-  Player as ɵPlayer,
-  PlayerFactory as ɵPlayerFactory,
-  PlayState as ɵPlayState,
-  PlayerHandler as ɵPlayerHandler,
-} from './render3/interfaces/player';
-
-export {
-  LContext as ɵLContext,
-} from './render3/interfaces/context';
-
-export {
-  setDocument as ɵsetDocument
-} from './render3/interfaces/document';
-
-// we reexport these symbols just so that they are retained during the dead code elimination
-// performed by rollup while it's creating fesm files.
-//
-// no code actually imports these symbols from the @angular/core entry point
-export {
-  compileNgModuleFactory__POST_R3__ as ɵcompileNgModuleFactory__POST_R3__,
-  isBoundToModule__POST_R3__ as ɵisBoundToModule__POST_R3__
-} from './application_ref';
-export {
-  SWITCH_COMPILE_COMPONENT__POST_R3__ as ɵSWITCH_COMPILE_COMPONENT__POST_R3__,
-  SWITCH_COMPILE_DIRECTIVE__POST_R3__ as ɵSWITCH_COMPILE_DIRECTIVE__POST_R3__,
-  SWITCH_COMPILE_PIPE__POST_R3__ as ɵSWITCH_COMPILE_PIPE__POST_R3__,
-} from './metadata/directives';
-export {
-  SWITCH_COMPILE_NGMODULE__POST_R3__ as ɵSWITCH_COMPILE_NGMODULE__POST_R3__,
-} from './metadata/ng_module';
-export {
-  getDebugNode__POST_R3__ as ɵgetDebugNode__POST_R3__,
-} from './debug/debug_node';
-export {
-  SWITCH_COMPILE_INJECTABLE__POST_R3__ as ɵSWITCH_COMPILE_INJECTABLE__POST_R3__,
-} from './di/injectable';
-export {
-  SWITCH_IVY_ENABLED__POST_R3__ as ɵSWITCH_IVY_ENABLED__POST_R3__,
-} from './ivy_switch';
-export {
-  SWITCH_CHANGE_DETECTOR_REF_FACTORY__POST_R3__ as ɵSWITCH_CHANGE_DETECTOR_REF_FACTORY__POST_R3__,
-} from './change_detection/change_detector_ref';
-export {
-  Compiler_compileModuleSync__POST_R3__ as ɵCompiler_compileModuleSync__POST_R3__,
-  Compiler_compileModuleAsync__POST_R3__ as ɵCompiler_compileModuleAsync__POST_R3__,
-  Compiler_compileModuleAndAllComponentsSync__POST_R3__ as ɵCompiler_compileModuleAndAllComponentsSync__POST_R3__,
-  Compiler_compileModuleAndAllComponentsAsync__POST_R3__ as ɵCompiler_compileModuleAndAllComponentsAsync__POST_R3__,
-} from './linker/compiler';
-export {
-  SWITCH_ELEMENT_REF_FACTORY__POST_R3__ as ɵSWITCH_ELEMENT_REF_FACTORY__POST_R3__,
-} from './linker/element_ref';
-export {
-  SWITCH_TEMPLATE_REF_FACTORY__POST_R3__ as ɵSWITCH_TEMPLATE_REF_FACTORY__POST_R3__,
-} from './linker/template_ref';
-export {
-  SWITCH_VIEW_CONTAINER_REF_FACTORY__POST_R3__ as ɵSWITCH_VIEW_CONTAINER_REF_FACTORY__POST_R3__,
-} from './linker/view_container_ref';
-export {
-  SWITCH_RENDERER2_FACTORY__POST_R3__ as ɵSWITCH_RENDERER2_FACTORY__POST_R3__,
-} from './render/api';
-
-export { getModuleFactory__POST_R3__ as ɵgetModuleFactory__POST_R3__ } from './linker/ng_module_factory_loader';
-
-export { registerNgModuleType as ɵregisterNgModuleType } from './linker/ng_module_factory_registration';
-
-export {
-  publishGlobalUtil as ɵpublishGlobalUtil,
-  publishDefaultGlobalUtils as ɵpublishDefaultGlobalUtils
-} from './render3/util/global_utils';
-
-export {createInjector as ɵcreateInjector} from './di/r3_injector';
-
-export {INJECTOR_IMPL__POST_R3__ as ɵINJECTOR_IMPL__POST_R3__} from './di/injector';
-
-// clang-format on
+  ɵɵsanitizeHtml,
+  ɵɵsanitizeResourceUrl,
+  ɵɵsanitizeScript,
+  ɵɵsanitizeStyle,
+  ɵɵsanitizeUrl,
+  ɵɵsanitizeUrlOrResourceUrl,
+  ɵɵtrustConstantHtml,
+  ɵɵtrustConstantResourceUrl,
+  ɵɵvalidateAttribute,
+} from './sanitization/sanitization';
+export {noSideEffects as ɵnoSideEffects} from './util/closure';

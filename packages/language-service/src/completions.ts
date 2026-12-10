@@ -1,666 +1,1479 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {AST, AbsoluteSourceSpan, AstPath, AttrAst, Attribute, BoundDirectivePropertyAst, BoundElementPropertyAst, BoundEventAst, BoundTextAst, Element, ElementAst, EmptyExpr, ExpressionBinding, HtmlAstPath, NAMED_ENTITIES, Node as HtmlAst, NullTemplateVisitor, ParseSpan, ReferenceAst, TagContentType, TemplateBinding, Text, VariableBinding, getHtmlTagDefinition} from '@angular/compiler';
-import {$$, $_, isAsciiLetter, isDigit} from '@angular/compiler/src/chars';
+import {
+  AST,
+  ASTWithSource,
+  BindingPipe,
+  BindingType,
+  EmptyExpr,
+  ImplicitReceiver,
+  LiteralPrimitive,
+  ParseSourceSpan,
+  ParsedEventType,
+  PropertyRead,
+  SafePropertyRead,
+  ThisReceiver,
+  TmplAstBoundAttribute,
+  TmplAstBoundEvent,
+  TmplAstBoundEvent as BoundEvent,
+  TmplAstElement,
+  TmplAstLetDeclaration,
+  TmplAstNode,
+  TmplAstReference,
+  TmplAstSwitchBlock,
+  TmplAstTemplate,
+  TmplAstText,
+  TmplAstTextAttribute,
+  TmplAstTextAttribute as TextAttribute,
+  TmplAstVariable,
+} from '@angular/compiler';
+import {
+  CompletionKind,
+  NgCompiler,
+  PotentialDirective,
+  PotentialPipe,
+  SymbolKind,
+  TemplateDeclarationSymbol,
+  TemplateTypeChecker,
+} from '@angular/compiler-cli';
 
-import {AstResult} from './common';
-import {getExpressionScope} from './expression_diagnostics';
-import {getExpressionCompletions} from './expressions';
-import {attributeNames, elementNames, eventNames, propertyNames} from './html_info';
-import {InlineTemplate} from './template';
-import * as ng from './types';
-import {diagnosticInfoFromTemplateInfo, findTemplateAstAt, getPathToNodeAtPosition, getSelectors, inSpan, isStructuralDirective, spanOf} from './utils';
+import ts from 'typescript';
 
-const HIDDEN_HTML_ELEMENTS: ReadonlySet<string> =
-    new Set(['html', 'script', 'noscript', 'base', 'body', 'title', 'head', 'link']);
-const HTML_ELEMENTS: ReadonlyArray<ng.CompletionEntry> =
-    elementNames().filter(name => !HIDDEN_HTML_ELEMENTS.has(name)).map(name => {
-      return {
-        name,
-        kind: ng.CompletionKind.HTML_ELEMENT,
-        sortText: name,
-      };
-    });
-const ANGULAR_ELEMENTS: ReadonlyArray<ng.CompletionEntry> = [
-  {
-    name: 'ng-container',
-    kind: ng.CompletionKind.ANGULAR_ELEMENT,
-    sortText: 'ng-container',
-  },
-  {
-    name: 'ng-content',
-    kind: ng.CompletionKind.ANGULAR_ELEMENT,
-    sortText: 'ng-content',
-  },
-  {
-    name: 'ng-template',
-    kind: ng.CompletionKind.ANGULAR_ELEMENT,
-    sortText: 'ng-template',
-  },
-];
+import {
+  addAttributeCompletionEntries,
+  AsciiSortPriority,
+  AttributeCompletionKind,
+  buildAnimationCompletionEntries,
+  buildAttributeCompletionTable,
+  getAttributeCompletionSymbol,
+} from './attribute_completions';
+import {
+  buildBlockSnippet,
+  CompletionNodeContext,
+  getBlockCompletionsForParent,
+  nodeContextFromTarget,
+  shouldIncludeAttributeCompletion,
+  stripBindingSugar,
+} from './shared/completion_utils';
+import {
+  DisplayInfo,
+  DisplayInfoKind,
+  getDirectiveDisplayInfo,
+  getSymbolDisplayInfo,
+  getTsSymbolDisplayInfo,
+  unsafeCastDisplayInfoKindToScriptElementKind,
+} from './utils/display_parts';
+import {TemplateTarget} from './template_target';
+import {
+  findTightestNode,
+  getCodeActionToImportTheDirectiveDeclaration,
+  standaloneTraitOrNgModule,
+  getClassDeclarationFromSymbolReference,
+} from './utils/ts_utils';
+import {filterAliasImports, isBoundEventWithSyntheticHandler, isWithin} from './utils';
 
-// This is adapted from packages/compiler/src/render3/r3_template_transform.ts
-// to allow empty binding names.
-const BIND_NAME_REGEXP =
-    /^(?:(?:(?:(bind-)|(let-)|(ref-|#)|(on-)|(bindon-)|(@))(.*))|\[\(([^\)]*)\)\]|\[([^\]]*)\]|\(([^\)]*)\))$/;
-enum ATTR {
-  // Group 1 = "bind-"
-  KW_BIND_IDX = 1,
-  // Group 2 = "let-"
-  KW_LET_IDX = 2,
-  // Group 3 = "ref-/#"
-  KW_REF_IDX = 3,
-  // Group 4 = "on-"
-  KW_ON_IDX = 4,
-  // Group 5 = "bindon-"
-  KW_BINDON_IDX = 5,
-  // Group 6 = "@"
-  KW_AT_IDX = 6,
-  // Group 7 = the identifier after "bind-", "let-", "ref-/#", "on-", "bindon-" or "@"
-  IDENT_KW_IDX = 7,
-  // Group 8 = identifier inside [()]
-  IDENT_BANANA_BOX_IDX = 8,
-  // Group 9 = identifier inside []
-  IDENT_PROPERTY_IDX = 9,
-  // Group 10 = identifier inside ()
-  IDENT_EVENT_IDX = 10,
-}
-// Microsyntax template starts with '*'. See https://angular.io/api/core/TemplateRef
-const TEMPLATE_ATTR_PREFIX = '*';
+export {CompletionNodeContext};
 
-function isIdentifierPart(code: number) {
-  // Identifiers consist of alphanumeric characters, '_', or '$'.
-  return isAsciiLetter(code) || isDigit(code) || code == $$ || code == $_;
+type PropertyExpressionCompletionBuilder = CompletionBuilder<
+  PropertyRead | EmptyExpr | SafePropertyRead | TmplAstBoundEvent
+>;
+
+type ElementAttributeCompletionBuilder = CompletionBuilder<
+  TmplAstElement | TmplAstBoundAttribute | TmplAstTextAttribute | TmplAstBoundEvent
+>;
+
+type PipeCompletionBuilder = CompletionBuilder<BindingPipe>;
+
+type LiteralCompletionBuilder = CompletionBuilder<LiteralPrimitive | TextAttribute>;
+
+type ElementAnimationCompletionBuilder = CompletionBuilder<
+  TmplAstBoundAttribute | TmplAstBoundEvent
+>;
+
+type LetCompletionBuilder = CompletionBuilder<TmplAstLetDeclaration>;
+
+const ANIMATION_PHASES = ['start', 'done'];
+
+/**
+ * The symbol position in the file.
+ */
+interface DirectiveInfoForCompletionDetail {
+  entryName: string;
+  fileName: string;
+  pos: number;
+
+  /**
+   * The kind of the attribute completion. This value should be set if the completion is for an
+   * attribute completion.
+   */
+  attrKind: AttributeCompletionKind | null;
+
+  /**
+   * Sometimes, the location of the tsCompletionEntry symbol does not match the location of the Angular symbol.
+   *
+   * For example, the BarComponent is declared in `bar.ts` and exported from there. The `public_api.ts` also
+   * reexports the BarComponent from `bar.ts`, so the `tsCompletionEntrySymbolFileName` will be `public_api.ts`,
+   * and the `fileName` will be the `bar.ts`.
+   */
+  symbolFileName: string;
+  /**
+   * Sometime the component can be exported with a different name than the class name.
+   * For example, `export {BarComponent as NewBarComponent} from './bar.component';`
+   *
+   * Sometimes, the component is exported by the `NgModule`.
+   */
+  symbolName: string;
 }
 
 /**
- * Gets the span of word in a template that surrounds `position`. If there is no word around
- * `position`, nothing is returned.
+ * Cache the symbol info from the completion entry details. This will be replaced when invoking
+ * the `ls.getCompletionsAtPosition`. Only use it in the request for `ls.getCompletionEntryDetails`.
+ *
+ * There is no way to clear the map. The info on the map may be invalid. So only the symbol
+ * position is saved, not the symbol object.
  */
-function getBoundedWordSpan(templateInfo: AstResult, position: number): ts.TextSpan|undefined {
-  const {template} = templateInfo;
-  const templateSrc = template.source;
-
-  if (!templateSrc) return;
-
-  // TODO(ayazhafiz): A solution based on word expansion will always be expensive compared to one
-  // based on ASTs. Whatever penalty we incur is probably manageable for small-length (i.e. the
-  // majority of) identifiers, but the current solution involes a number of branchings and we can't
-  // control potentially very long identifiers. Consider moving to an AST-based solution once
-  // existing difficulties with AST spans are more clearly resolved (see #31898 for discussion of
-  // known problems, and #33091 for how they affect text replacement).
-  //
-  // `templatePosition` represents the right-bound location of a cursor in the template.
-  //    key.ent|ry
-  //           ^---- cursor, at position `r` is at.
-  // A cursor is not itself a character in the template; it has a left (lower) and right (upper)
-  // index bound that hugs the cursor itself.
-  let templatePosition = position - template.span.start;
-  // To perform word expansion, we want to determine the left and right indices that hug the cursor.
-  // There are three cases here.
-  let left, right;
-  if (templatePosition === 0) {
-    // 1. Case like
-    //      |rest of template
-    //    the cursor is at the start of the template, hugged only by the right side (0-index).
-    left = right = 0;
-  } else if (templatePosition === templateSrc.length) {
-    // 2. Case like
-    //      rest of template|
-    //    the cursor is at the end of the template, hugged only by the left side (last-index).
-    left = right = templateSrc.length - 1;
-  } else {
-    // 3. Case like
-    //      wo|rd
-    //    there is a clear left and right index.
-    left = templatePosition - 1;
-    right = templatePosition;
-  }
-
-  if (!isIdentifierPart(templateSrc.charCodeAt(left)) &&
-      !isIdentifierPart(templateSrc.charCodeAt(right))) {
-    // Case like
-    //         .|.
-    // left ---^ ^--- right
-    // There is no word here.
-    return;
-  }
-
-  // Expand on the left and right side until a word boundary is hit. Back up one expansion on both
-  // side to stay inside the word.
-  while (left >= 0 && isIdentifierPart(templateSrc.charCodeAt(left))) --left;
-  ++left;
-  while (right < templateSrc.length && isIdentifierPart(templateSrc.charCodeAt(right))) ++right;
-  --right;
-
-  const absoluteStartPosition = position - (templatePosition - left);
-  const length = right - left + 1;
-  return {start: absoluteStartPosition, length};
-}
-
-export function getTemplateCompletions(
-    templateInfo: AstResult, position: number): ng.CompletionEntry[] {
-  let result: ng.CompletionEntry[] = [];
-  const {htmlAst, template} = templateInfo;
-  // The templateNode starts at the delimiter character so we add 1 to skip it.
-  const templatePosition = position - template.span.start;
-  const path = getPathToNodeAtPosition(htmlAst, templatePosition);
-  const mostSpecific = path.tail;
-  if (path.empty || !mostSpecific) {
-    result = elementCompletions(templateInfo);
-  } else {
-    const astPosition = templatePosition - mostSpecific.sourceSpan.start.offset;
-    mostSpecific.visit(
-        {
-          visitElement(ast) {
-            const startTagSpan = spanOf(ast.sourceSpan);
-            const tagLen = ast.name.length;
-            // + 1 for the opening angle bracket
-            if (templatePosition <= startTagSpan.start + tagLen + 1) {
-              // If we are in the tag then return the element completions.
-              result = elementCompletions(templateInfo);
-            } else if (templatePosition < startTagSpan.end) {
-              // We are in the attribute section of the element (but not in an attribute).
-              // Return the attribute completions.
-              result = attributeCompletionsForElement(templateInfo, ast.name);
-            }
-          },
-          visitAttribute(ast: Attribute) {
-            // An attribute consists of two parts, LHS="RHS".
-            // Determine if completions are requested for LHS or RHS
-            if (ast.valueSpan && inSpan(templatePosition, spanOf(ast.valueSpan))) {
-              // RHS completion
-              result = attributeValueCompletions(templateInfo, path);
-            } else {
-              // LHS completion
-              result = attributeCompletions(templateInfo, path);
-            }
-          },
-          visitText(ast) {
-            // Check if we are in a entity.
-            result = entityCompletions(getSourceText(template, spanOf(ast)), astPosition);
-            if (result.length) return result;
-            result = interpolationCompletions(templateInfo, templatePosition);
-            if (result.length) return result;
-            const element = path.first(Element);
-            if (element) {
-              const definition = getHtmlTagDefinition(element.name);
-              if (definition.contentType === TagContentType.PARSABLE_DATA) {
-                result = voidElementAttributeCompletions(templateInfo, path);
-                if (!result.length) {
-                  // If the element can hold content, show element completions.
-                  result = elementCompletions(templateInfo);
-                }
-              }
-            } else {
-              // If no element container, implies parsable data so show elements.
-              result = voidElementAttributeCompletions(templateInfo, path);
-              if (!result.length) {
-                result = elementCompletions(templateInfo);
-              }
-            }
-          },
-          visitComment() {},
-          visitExpansion() {},
-          visitExpansionCase() {}
-        },
-        null);
-  }
-
-  const replacementSpan = getBoundedWordSpan(templateInfo, position);
-  return result.map(entry => {
-    return {
-        ...entry, replacementSpan,
-    };
-  });
-}
-
-function attributeCompletions(info: AstResult, path: AstPath<HtmlAst>): ng.CompletionEntry[] {
-  const attr = path.tail;
-  const elem = path.parentOf(attr);
-  if (!(attr instanceof Attribute) || !(elem instanceof Element)) {
-    return [];
-  }
-
-  // TODO: Consider parsing the attrinute name to a proper AST instead of
-  // matching using regex. This is because the regexp would incorrectly identify
-  // bind parts for cases like [()|]
-  //                              ^ cursor is here
-  const bindParts = attr.name.match(BIND_NAME_REGEXP);
-  const isTemplateRef = attr.name.startsWith(TEMPLATE_ATTR_PREFIX);
-  const isBinding = bindParts !== null || isTemplateRef;
-
-  if (!isBinding) {
-    return attributeCompletionsForElement(info, elem.name);
-  }
-
-  const results: string[] = [];
-  const ngAttrs = angularAttributes(info, elem.name);
-  if (!bindParts) {
-    // If bindParts is null then this must be a TemplateRef.
-    results.push(...ngAttrs.templateRefs);
-  } else if (
-      bindParts[ATTR.KW_BIND_IDX] !== undefined ||
-      bindParts[ATTR.IDENT_PROPERTY_IDX] !== undefined) {
-    // property binding via bind- or []
-    results.push(...propertyNames(elem.name), ...ngAttrs.inputs);
-  } else if (
-      bindParts[ATTR.KW_ON_IDX] !== undefined || bindParts[ATTR.IDENT_EVENT_IDX] !== undefined) {
-    // event binding via on- or ()
-    results.push(...eventNames(elem.name), ...ngAttrs.outputs);
-  } else if (
-      bindParts[ATTR.KW_BINDON_IDX] !== undefined ||
-      bindParts[ATTR.IDENT_BANANA_BOX_IDX] !== undefined) {
-    // banana-in-a-box binding via bindon- or [()]
-    results.push(...ngAttrs.bananas);
-  }
-  return results.map(name => {
-    return {
-      name,
-      kind: ng.CompletionKind.ATTRIBUTE,
-      sortText: name,
-    };
-  });
-}
-
-function attributeCompletionsForElement(
-    info: AstResult, elementName: string): ng.CompletionEntry[] {
-  const results: ng.CompletionEntry[] = [];
-
-  if (info.template instanceof InlineTemplate) {
-    // Provide HTML attributes completion only for inline templates
-    for (const name of attributeNames(elementName)) {
-      results.push({
-        name,
-        kind: ng.CompletionKind.HTML_ATTRIBUTE,
-        sortText: name,
-      });
-    }
-  }
-
-  // Add Angular attributes
-  const ngAttrs = angularAttributes(info, elementName);
-  for (const name of ngAttrs.others) {
-    results.push({
-      name,
-      kind: ng.CompletionKind.ATTRIBUTE,
-      sortText: name,
-    });
-  }
-
-  return results;
-}
+let directiveInfoForCompletionDetailCache = new Map<string, DirectiveInfoForCompletionDetail>();
 
 /**
- * Provide completions to the RHS of an attribute, which is of the form
- * LHS="RHS". The template path is computed from the specified `info` whereas
- * the context is determined from the specified `htmlPath`.
- * @param info Object that contains the template AST
- * @param htmlPath Path to the HTML node
+ * Performs autocompletion operations on a given node in the template.
+ *
+ * This class acts as a closure around all of the context required to perform the 3 autocompletion
+ * operations (completions, get details, and get symbol) at a specific node.
+ *
+ * The generic `N` type for the template node is narrowed internally for certain operations, as the
+ * compiler operations required to implement completion may be different for different node types.
+ *
+ * @param N type of the template node in question, narrowed accordingly.
  */
-function attributeValueCompletions(info: AstResult, htmlPath: HtmlAstPath): ng.CompletionEntry[] {
-  // Find the corresponding Template AST path.
-  const templatePath = findTemplateAstAt(info.templateAst, htmlPath.position);
-  const visitor = new ExpressionVisitor(info, htmlPath.position, () => {
-    const dinfo = diagnosticInfoFromTemplateInfo(info);
-    return getExpressionScope(dinfo, templatePath);
-  });
-  if (templatePath.tail instanceof AttrAst ||
-      templatePath.tail instanceof BoundElementPropertyAst ||
-      templatePath.tail instanceof BoundEventAst) {
-    templatePath.tail.visit(visitor, null);
-    return visitor.results;
-  }
-  // In order to provide accurate attribute value completion, we need to know
-  // what the LHS is, and construct the proper AST if it is missing.
-  const htmlAttr = htmlPath.tail as Attribute;
-  const bindParts = htmlAttr.name.match(BIND_NAME_REGEXP);
-  if (bindParts && bindParts[ATTR.KW_REF_IDX] !== undefined) {
-    let refAst: ReferenceAst|undefined;
-    let elemAst: ElementAst|undefined;
-    if (templatePath.tail instanceof ReferenceAst) {
-      refAst = templatePath.tail;
-      const parent = templatePath.parentOf(refAst);
-      if (parent instanceof ElementAst) {
-        elemAst = parent;
-      }
-    } else if (templatePath.tail instanceof ElementAst) {
-      refAst = new ReferenceAst(htmlAttr.name, null !, htmlAttr.value, htmlAttr.valueSpan !);
-      elemAst = templatePath.tail;
-    }
-    if (refAst && elemAst) {
-      refAst.visit(visitor, elemAst);
-    }
-  } else {
-    // HtmlAst contains the `Attribute` node, however the corresponding `AttrAst`
-    // node is missing from the TemplateAst.
-    const attrAst = new AttrAst(htmlAttr.name, htmlAttr.value, htmlAttr.valueSpan !);
-    attrAst.visit(visitor, null);
-  }
-  return visitor.results;
-}
-
-function elementCompletions(info: AstResult): ng.CompletionEntry[] {
-  const results: ng.CompletionEntry[] = [...ANGULAR_ELEMENTS];
-
-  if (info.template instanceof InlineTemplate) {
-    // Provide HTML elements completion only for inline templates
-    results.push(...HTML_ELEMENTS);
-  }
-
-  // Collect the elements referenced by the selectors
-  const components = new Set<string>();
-  for (const selector of getSelectors(info).selectors) {
-    const name = selector.element;
-    if (name && !components.has(name)) {
-      components.add(name);
-      results.push({
-        name,
-        kind: ng.CompletionKind.COMPONENT,
-        sortText: name,
-      });
-    }
-  }
-
-  return results;
-}
-
-function entityCompletions(value: string, position: number): ng.CompletionEntry[] {
-  // Look for entity completions
-  const re = /&[A-Za-z]*;?(?!\d)/g;
-  let found: RegExpExecArray|null;
-  let result: ng.CompletionEntry[] = [];
-  while (found = re.exec(value)) {
-    let len = found[0].length;
-    if (position >= found.index && position < (found.index + len)) {
-      result = Object.keys(NAMED_ENTITIES).map(name => {
-        return {
-          name: `&${name};`,
-          kind: ng.CompletionKind.ENTITY,
-          sortText: name,
-        };
-      });
-      break;
-    }
-  }
-  return result;
-}
-
-function interpolationCompletions(info: AstResult, position: number): ng.CompletionEntry[] {
-  // Look for an interpolation in at the position.
-  const templatePath = findTemplateAstAt(info.templateAst, position);
-  if (!templatePath.tail) {
-    return [];
-  }
-  const visitor = new ExpressionVisitor(
-      info, position, () => getExpressionScope(diagnosticInfoFromTemplateInfo(info), templatePath));
-  templatePath.tail.visit(visitor, null);
-  return visitor.results;
-}
-
-// There is a special case of HTML where text that contains a unclosed tag is treated as
-// text. For exaple '<h1> Some <a text </h1>' produces a text nodes inside of the H1
-// element "Some <a text". We, however, want to treat this as if the user was requesting
-// the attributes of an "a" element, not requesting completion in the a text element. This
-// code checks for this case and returns element completions if it is detected or undefined
-// if it is not.
-function voidElementAttributeCompletions(
-    info: AstResult, path: AstPath<HtmlAst>): ng.CompletionEntry[] {
-  const tail = path.tail;
-  if (tail instanceof Text) {
-    const match = tail.value.match(/<(\w(\w|\d|-)*:)?(\w(\w|\d|-)*)\s/);
-    // The position must be after the match, otherwise we are still in a place where elements
-    // are expected (such as `<|a` or `<a|`; we only want attributes for `<a |` or after).
-    if (match &&
-        path.position >= (match.index || 0) + match[0].length + tail.sourceSpan.start.offset) {
-      return attributeCompletionsForElement(info, match[3]);
-    }
-  }
-  return [];
-}
-
-class ExpressionVisitor extends NullTemplateVisitor {
-  private readonly completions = new Map<string, ng.CompletionEntry>();
+export class CompletionBuilder<N extends TmplAstNode | AST> {
+  private readonly typeChecker: ts.TypeChecker;
+  private readonly templateTypeChecker: TemplateTypeChecker;
+  private readonly nodeParent: TmplAstNode | AST | null;
+  private readonly nodeContext: CompletionNodeContext;
+  private readonly template: TmplAstTemplate | null;
+  private readonly position: number;
 
   constructor(
-      private readonly info: AstResult, private readonly position: number,
-      private readonly getExpressionScope: () => ng.SymbolTable) {
-    super();
+    private readonly tsLS: ts.LanguageService,
+    private readonly compiler: NgCompiler,
+    private readonly component: ts.ClassDeclaration,
+    private readonly node: N,
+    private readonly targetDetails: TemplateTarget,
+  ) {
+    this.typeChecker = this.compiler.getCurrentProgram().getTypeChecker();
+    this.templateTypeChecker = this.compiler.getTemplateTypeChecker();
+    this.nodeParent = this.targetDetails.parent;
+    this.nodeContext = nodeContextFromTarget(this.targetDetails.context);
+    this.template = this.targetDetails.template;
+    this.position = this.targetDetails.position;
   }
 
-  get results(): ng.CompletionEntry[] { return Array.from(this.completions.values()); }
-
-  visitDirectiveProperty(ast: BoundDirectivePropertyAst): void {
-    this.processExpressionCompletions(ast.value);
-  }
-
-  visitElementProperty(ast: BoundElementPropertyAst): void {
-    this.processExpressionCompletions(ast.value);
-  }
-
-  visitEvent(ast: BoundEventAst): void { this.processExpressionCompletions(ast.handler); }
-
-  visitElement(): void {
-    // no-op for now
-  }
-
-  visitAttr(ast: AttrAst) {
-    if (ast.name.startsWith(TEMPLATE_ATTR_PREFIX)) {
-      // This a template binding given by micro syntax expression.
-      // First, verify the attribute consists of some binding we can give completions for.
-      // The sourceSpan of AttrAst points to the RHS of the attribute
-      const templateKey = ast.name.substring(TEMPLATE_ATTR_PREFIX.length);
-      const templateValue = ast.sourceSpan.toString();
-      const templateUrl = ast.sourceSpan.start.file.url;
-      // TODO(kyliau): We are unable to determine the absolute offset of the key
-      // but it is okay here, because we are only looking at the RHS of the attr
-      const absKeyOffset = 0;
-      const absValueOffset = ast.sourceSpan.start.offset;
-      const {templateBindings} = this.info.expressionParser.parseTemplateBindings(
-          templateKey, templateValue, templateUrl, absKeyOffset, absValueOffset);
-      // Find the template binding that contains the position.
-      const binding = templateBindings.find(b => inSpan(this.position, b.sourceSpan));
-
-      if (!binding) {
-        return;
+  /**
+   * Analogue for `ts.LanguageService.getCompletionsAtPosition`.
+   */
+  getCompletionsAtPosition(
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    if (this.isPropertyExpressionCompletion()) {
+      return this.getPropertyExpressionCompletion(options);
+    } else if (this.isElementTagCompletion()) {
+      return this.getElementTagCompletion(options);
+    } else if (this.isElementAttributeCompletion()) {
+      if (this.isAnimationCompletion()) {
+        return this.getAnimationCompletions();
+      } else {
+        return this.getElementAttributeCompletions(options);
       }
-
-      this.microSyntaxInAttributeValue(ast, binding);
+    } else if (this.isPipeCompletion()) {
+      return this.getPipeCompletions();
+    } else if (this.isLiteralCompletion()) {
+      return this.getLiteralCompletions(options);
+    } else if (this.isBlockCompletion()) {
+      return this.getBlockCompletions(options);
+    } else if (this.isLetCompletion()) {
+      return this.getGlobalPropertyExpressionCompletion(options);
     } else {
-      const expressionAst = this.info.expressionParser.parseBinding(
-          ast.value, ast.sourceSpan.toString(), ast.sourceSpan.start.offset);
-      this.processExpressionCompletions(expressionAst);
+      return undefined;
     }
   }
 
-  visitReference(_ast: ReferenceAst, context: ElementAst) {
-    context.directives.forEach(dir => {
-      const {exportAs} = dir.directive;
-      if (exportAs) {
-        this.completions.set(
-            exportAs, {name: exportAs, kind: ng.CompletionKind.REFERENCE, sortText: exportAs});
-      }
-    });
+  private isLetCompletion(): this is LetCompletionBuilder {
+    return this.node instanceof TmplAstLetDeclaration;
   }
 
-  visitBoundText(ast: BoundTextAst) {
-    if (inSpan(this.position, ast.value.sourceSpan)) {
-      const completions = getExpressionCompletions(
-          this.getExpressionScope(), ast.value, this.position, this.info.template);
-      if (completions) {
-        this.addSymbolsToCompletions(completions);
+  private isBlockCompletion(): this is CompletionBuilder<TmplAstText> {
+    if (this.node instanceof TmplAstText) {
+      return /@[a-z\s]*$/.test(this.node.value);
+    }
+
+    return this.node instanceof TmplAstSwitchBlock;
+  }
+
+  private getBlockCompletions(
+    this: CompletionBuilder<TmplAstText>,
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    // Determine whether to provide a snippet, which includes parens and curly braces.
+    // If the block has any expressions or a body, don't provide a snippet as the completion.
+    // TODO: We can be smarter about this, e.g. include `default` in `switch` if it is missing.
+    const useSnippet = options?.includeCompletionsWithSnippetText ?? false;
+
+    const completionKeywords = getBlockCompletionsForParent(this.nodeParent);
+    const completionEntries: ts.CompletionEntry[] = completionKeywords.map(
+      ({name, withParens}) => ({
+        name,
+        sortText: `${AsciiSortPriority.First}${name}`,
+        insertText: buildBlockSnippet(useSnippet, name, withParens),
+        isSnippet: useSnippet || undefined,
+        kind: unsafeCastDisplayInfoKindToScriptElementKind(DisplayInfoKind.BLOCK),
+      }),
+    );
+
+    // Return the completions.
+    const completionInfo: ts.CompletionInfo = {
+      flags: ts.CompletionInfoFlags.IsContinuation,
+      isMemberCompletion: false,
+      isGlobalCompletion: false,
+      isNewIdentifierLocation: false,
+      entries: completionEntries,
+    };
+    return completionInfo;
+  }
+
+  private isLiteralCompletion(): this is LiteralCompletionBuilder {
+    return (
+      this.node instanceof LiteralPrimitive ||
+      (this.node instanceof TextAttribute &&
+        this.nodeContext === CompletionNodeContext.ElementAttributeValue)
+    );
+  }
+
+  private getLiteralCompletions(
+    this: LiteralCompletionBuilder,
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    const location = this.compiler
+      .getTemplateTypeChecker()
+      .getLiteralCompletionLocation(this.node, this.component);
+    if (location === null) {
+      return undefined;
+    }
+    const tsResults = this.tsLS.getCompletionsAtPosition(
+      location.tcbPath,
+      location.positionInFile,
+      options,
+    );
+    if (tsResults === undefined) {
+      return undefined;
+    }
+
+    let replacementSpan: ts.TextSpan | undefined;
+    if (this.node instanceof TextAttribute && this.node.value.length > 0 && this.node.valueSpan) {
+      replacementSpan = {
+        start: this.node.valueSpan.start.offset,
+        length: this.node.value.length,
+      };
+    }
+    if (this.node instanceof LiteralPrimitive) {
+      if (typeof this.node.value === 'string' && this.node.value.length > 0) {
+        replacementSpan = {
+          // The sourceSpan of `LiteralPrimitive` includes the open quote and the completion
+          // entries
+          // don't, so skip the open quote here.
+          start: this.node.sourceSpan.start + 1,
+          length: this.node.value.length,
+        };
+      } else if (typeof this.node.value === 'number') {
+        replacementSpan = {
+          start: this.node.sourceSpan.start,
+          length: this.node.value.toString().length,
+        };
       }
     }
-  }
 
-  private processExpressionCompletions(value: AST) {
-    const symbols = getExpressionCompletions(
-        this.getExpressionScope(), value, this.position, this.info.template);
-    if (symbols) {
-      this.addSymbolsToCompletions(symbols);
-    }
-  }
-
-  private addSymbolsToCompletions(symbols: ng.Symbol[]) {
-    for (const s of symbols) {
-      if (s.name.startsWith('__') || !s.public || this.completions.has(s.name)) {
-        continue;
+    let ngResults: ts.CompletionEntry[] = [];
+    for (const result of tsResults.entries) {
+      if (this.isValidNodeContextCompletion(result)) {
+        ngResults.push({
+          ...result,
+          replacementSpan,
+        });
       }
+    }
+    return {
+      ...tsResults,
+      entries: ngResults,
+    };
+  }
 
-      // The pipe method should not include parentheses.
-      // e.g. {{ value_expression | slice : start [ : end ] }}
-      const shouldInsertParentheses = s.callable && s.kind !== ng.CompletionKind.PIPE;
-      this.completions.set(s.name, {
-        name: s.name,
-        kind: s.kind as ng.CompletionKind,
-        sortText: s.name,
-        insertText: shouldInsertParentheses ? `${s.name}()` : s.name,
-      });
+  /**
+   * Analogue for `ts.LanguageService.getCompletionEntryDetails`.
+   */
+  getCompletionEntryDetails(
+    entryName: string,
+    formatOptions: ts.FormatCodeOptions | ts.FormatCodeSettings | undefined,
+    preferences: ts.UserPreferences | undefined,
+    data: ts.CompletionEntryData | undefined,
+  ): ts.CompletionEntryDetails | undefined {
+    if (this.isPropertyExpressionCompletion()) {
+      return this.getPropertyExpressionCompletionDetails(
+        entryName,
+        formatOptions,
+        preferences,
+        data,
+      );
+    } else if (this.isElementTagCompletion()) {
+      return this.getElementTagCompletionDetails(entryName, data, preferences);
+    } else if (this.isElementAttributeCompletion()) {
+      return this.getElementAttributeCompletionDetails(entryName, data, preferences);
+    }
+    return undefined;
+  }
+
+  /**
+   * Analogue for `ts.LanguageService.getCompletionEntrySymbol`.
+   */
+  getCompletionEntrySymbol(name: string): ts.Symbol | undefined {
+    if (this.isPropertyExpressionCompletion()) {
+      return this.getPropertyExpressionCompletionSymbol(name);
+    } else if (this.isElementTagCompletion()) {
+      return this.getElementTagCompletionSymbol(name);
+    } else if (this.isElementAttributeCompletion()) {
+      return this.getElementAttributeCompletionSymbol(name);
+    } else {
+      return undefined;
     }
   }
 
   /**
-   * This method handles the completions of attribute values for directives that
-   * support the microsyntax format. Examples are *ngFor and *ngIf.
-   * These directives allows declaration of "let" variables, adds context-specific
-   * symbols like $implicit, index, count, among other behaviors.
-   * For a complete description of such format, see
-   * https://angular.io/guide/structural-directives#the-asterisk--prefix
+   * Determine if the current node is the completion of a property expression, and narrow the type
+   * of `this.node` if so.
    *
-   * @param attr descriptor for attribute name and value pair
-   * @param binding template binding for the expression in the attribute
+   * This narrowing gives access to additional methods related to completion of property
+   * expressions.
    */
-  private microSyntaxInAttributeValue(attr: AttrAst, binding: TemplateBinding) {
-    const key = attr.name.substring(1);  // remove leading asterisk
+  private isPropertyExpressionCompletion(
+    this: CompletionBuilder<TmplAstNode | AST>,
+  ): this is PropertyExpressionCompletionBuilder {
+    return (
+      this.node instanceof PropertyRead ||
+      this.node instanceof SafePropertyRead ||
+      this.node instanceof EmptyExpr ||
+      // BoundEvent nodes only count as property completions if in an EventValue context.
+      (this.node instanceof BoundEvent && this.nodeContext === CompletionNodeContext.EventValue)
+    );
+  }
 
-    // Find the selector - eg ngFor, ngIf, etc
-    const selectorInfo = getSelectors(this.info);
-    const selector = selectorInfo.selectors.find(s => {
-      // attributes are listed in (attribute, value) pairs
-      for (let i = 0; i < s.attrs.length; i += 2) {
-        if (s.attrs[i] === key) {
-          return true;
-        }
+  /**
+   * Get completions for property expressions.
+   */
+  private getPropertyExpressionCompletion(
+    this: PropertyExpressionCompletionBuilder,
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    if (
+      this.node instanceof EmptyExpr ||
+      this.node instanceof BoundEvent ||
+      this.node.receiver instanceof ImplicitReceiver ||
+      this.node.receiver instanceof ThisReceiver
+    ) {
+      return this.getGlobalPropertyExpressionCompletion(options);
+    } else {
+      const location = this.templateTypeChecker.getExpressionCompletionLocation(
+        this.node,
+        this.component,
+      );
+      if (location === null) {
+        return undefined;
       }
-    });
+      const tsResults = this.tsLS.getCompletionsAtPosition(
+        location.tcbPath,
+        location.positionInFile,
+        options,
+      );
+      if (tsResults === undefined) {
+        return undefined;
+      }
 
-    if (!selector) {
-      return;
-    }
+      const replacementSpan = makeReplacementSpanFromAst(this.node);
 
-    const valueRelativePosition = this.position - attr.sourceSpan.start.offset;
-
-    if (binding instanceof VariableBinding) {
-      // TODO(kyliau): With expression sourceSpan we shouldn't have to search
-      // the attribute value string anymore. Just check if position is in the
-      // expression source span.
-      const equalLocation = attr.value.indexOf('=');
-      if (equalLocation > 0 && valueRelativePosition > equalLocation) {
-        // We are after the '=' in a let clause. The valid values here are the members of the
-        // template reference's type parameter.
-        const directiveMetadata = selectorInfo.map.get(selector);
-        if (directiveMetadata) {
-          const contextTable =
-              this.info.template.query.getTemplateContext(directiveMetadata.type.reference);
-          if (contextTable) {
-            // This adds symbols like $implicit, index, count, etc.
-            this.addSymbolsToCompletions(contextTable.values());
-            return;
+      if (
+        !(this.node.receiver instanceof ImplicitReceiver) &&
+        !(this.node.receiver instanceof ThisReceiver) &&
+        !(this.node instanceof SafePropertyRead) &&
+        options?.includeCompletionsWithInsertText &&
+        options.includeAutomaticOptionalChainCompletions !== false
+      ) {
+        const symbol = this.templateTypeChecker.getSymbolOfNode(this.node.receiver, this.component);
+        if (symbol?.kind === SymbolKind.Expression) {
+          const type = this.templateTypeChecker.getTypeOfSymbol(symbol)!;
+          const nonNullableType = this.typeChecker.getNonNullableType(type);
+          if (type !== nonNullableType && replacementSpan !== undefined) {
+            // Shift the start location back one so it includes the `.` of the property access.
+            // In combination with the options above, this will indicate to the TS LS to include
+            // optional chaining completions `?.` for nullable types.
+            replacementSpan.start--;
+            replacementSpan.length++;
           }
         }
       }
-    } else if (binding instanceof ExpressionBinding) {
-      if (inSpan(this.position, binding.value?.ast.sourceSpan)) {
-        this.processExpressionCompletions(binding.value !.ast);
-        return;
-      } else if (!binding.value && this.position > binding.key.span.end) {
-        // No expression is defined for the value of the key expression binding, but the cursor is
-        // in a location where the expression would be defined. This can happen in a case like
-        //   let i of |
-        //            ^-- cursor
-        // In this case, backfill the value to be an empty expression and retrieve completions.
-        this.processExpressionCompletions(new EmptyExpr(
-            new ParseSpan(valueRelativePosition, valueRelativePosition),
-            new AbsoluteSourceSpan(this.position, this.position)));
-        return;
+
+      let ngResults: ts.CompletionEntry[] = [];
+      for (const result of tsResults.entries) {
+        ngResults.push({
+          ...result,
+          replacementSpan,
+        });
       }
+      return {
+        ...tsResults,
+        entries: ngResults,
+      };
     }
   }
-}
 
-function getSourceText(template: ng.TemplateSource, span: ng.Span): string {
-  return template.source.substring(span.start, span.end);
-}
-
-interface AngularAttributes {
   /**
-   * Attributes that support the * syntax. See https://angular.io/api/core/TemplateRef
+   * Get the details of a specific completion for a property expression.
    */
-  templateRefs: Set<string>;
-  /**
-   * Attributes with the @Input annotation.
-   */
-  inputs: Set<string>;
-  /**
-   * Attributes with the @Output annotation.
-   */
-  outputs: Set<string>;
-  /**
-   * Attributes that support the [()] or bindon- syntax.
-   */
-  bananas: Set<string>;
-  /**
-   * General attributes that match the specified element.
-   */
-  others: Set<string>;
-}
-
-/**
- * Return all Angular-specific attributes for the element with `elementName`.
- * @param info
- * @param elementName
- */
-function angularAttributes(info: AstResult, elementName: string): AngularAttributes {
-  const {selectors, map: selectorMap} = getSelectors(info);
-  const templateRefs = new Set<string>();
-  const inputs = new Set<string>();
-  const outputs = new Set<string>();
-  const bananas = new Set<string>();
-  const others = new Set<string>();
-  for (const selector of selectors) {
-    if (selector.element && selector.element !== elementName) {
-      continue;
+  private getPropertyExpressionCompletionDetails(
+    this: PropertyExpressionCompletionBuilder,
+    entryName: string,
+    formatOptions: ts.FormatCodeOptions | ts.FormatCodeSettings | undefined,
+    preferences: ts.UserPreferences | undefined,
+    data: ts.CompletionEntryData | undefined,
+  ): ts.CompletionEntryDetails | undefined {
+    let details: ts.CompletionEntryDetails | undefined = undefined;
+    if (
+      this.node instanceof EmptyExpr ||
+      this.node instanceof BoundEvent ||
+      this.node.receiver instanceof ImplicitReceiver ||
+      this.node.receiver instanceof ThisReceiver
+    ) {
+      details = this.getGlobalPropertyExpressionCompletionDetails(
+        entryName,
+        formatOptions,
+        preferences,
+        data,
+      );
+    } else {
+      const location = this.compiler
+        .getTemplateTypeChecker()
+        .getExpressionCompletionLocation(this.node, this.component);
+      if (location === null) {
+        return undefined;
+      }
+      details = this.tsLS.getCompletionEntryDetails(
+        location.tcbPath,
+        location.positionInFile,
+        entryName,
+        formatOptions,
+        /* source */ undefined,
+        preferences,
+        data,
+      );
     }
-    const summary = selectorMap.get(selector) !;
-    const hasTemplateRef = isStructuralDirective(summary.type);
-    // attributes are listed in (attribute, value) pairs
-    for (let i = 0; i < selector.attrs.length; i += 2) {
-      const attr = selector.attrs[i];
-      if (hasTemplateRef) {
-        templateRefs.add(attr);
+    if (details !== undefined) {
+      details.displayParts = filterAliasImports(details.displayParts);
+    }
+    return details;
+  }
+
+  /**
+   * Get the `ts.Symbol` for a specific completion for a property expression.
+   */
+  private getPropertyExpressionCompletionSymbol(
+    this: PropertyExpressionCompletionBuilder,
+    name: string,
+  ): ts.Symbol | undefined {
+    if (
+      this.node instanceof EmptyExpr ||
+      this.node instanceof LiteralPrimitive ||
+      this.node instanceof BoundEvent ||
+      this.node.receiver instanceof ImplicitReceiver ||
+      this.node.receiver instanceof ThisReceiver
+    ) {
+      return this.getGlobalPropertyExpressionCompletionSymbol(name);
+    } else {
+      const location = this.compiler
+        .getTemplateTypeChecker()
+        .getExpressionCompletionLocation(this.node, this.component);
+      if (location === null) {
+        return undefined;
+      }
+      return this.tsLS.getCompletionEntrySymbol(
+        location.tcbPath,
+        location.positionInFile,
+        name,
+        /* source */ undefined,
+      );
+    }
+  }
+
+  /**
+   * Get completions for a property expression in a global context (e.g. `{{y|}}`).
+   */
+  private getGlobalPropertyExpressionCompletion(
+    this: PropertyExpressionCompletionBuilder | LetCompletionBuilder,
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    const completions = this.templateTypeChecker.getGlobalCompletions(
+      this.template,
+      this.component,
+      this.node,
+    );
+    if (completions === null) {
+      return undefined;
+    }
+
+    const {componentContext, templateContext, nodeContext: astContext} = completions;
+
+    const replacementSpan = makeReplacementSpanFromAst(this.node);
+
+    // Merge TS completion results with results from the template scope.
+    let entries: ts.CompletionEntry[] = [];
+    const componentCompletions = this.tsLS.getCompletionsAtPosition(
+      componentContext.tcbPath,
+      componentContext.positionInFile,
+      options,
+    );
+    if (componentCompletions !== undefined) {
+      for (const tsCompletion of componentCompletions.entries) {
+        // Skip completions that are shadowed by a template entity definition.
+        if (templateContext.has(tsCompletion.name)) {
+          continue;
+        }
+        entries.push({
+          ...tsCompletion,
+          // Substitute the TS completion's `replacementSpan` (which uses offsets within the TCB)
+          // with the `replacementSpan` within the template source.
+          replacementSpan,
+        });
+      }
+    }
+
+    // Merge TS completion results with results from the ast context.
+    if (astContext !== null) {
+      const nodeCompletions = this.tsLS.getCompletionsAtPosition(
+        astContext.tcbPath,
+        astContext.positionInFile,
+        options,
+      );
+      if (nodeCompletions !== undefined) {
+        for (const tsCompletion of nodeCompletions.entries) {
+          if (this.isValidNodeContextCompletion(tsCompletion)) {
+            entries.push({
+              ...tsCompletion,
+              // Substitute the TS completion's `replacementSpan` (which uses offsets within the
+              // TCB) with the `replacementSpan` within the template source.
+              replacementSpan,
+            });
+          }
+        }
+      }
+    }
+
+    for (const [name, entity] of templateContext) {
+      let displayInfo: DisplayInfoKind;
+
+      if (entity.kind === CompletionKind.Reference) {
+        displayInfo = DisplayInfoKind.REFERENCE;
+      } else if (entity.kind === CompletionKind.LetDeclaration) {
+        displayInfo = DisplayInfoKind.LET;
       } else {
-        others.add(attr);
+        displayInfo = DisplayInfoKind.VARIABLE;
+      }
+
+      entries.push({
+        name,
+        sortText: name,
+        replacementSpan,
+        kindModifiers: ts.ScriptElementKindModifier.none,
+        kind: unsafeCastDisplayInfoKindToScriptElementKind(displayInfo),
+      });
+    }
+
+    return {
+      entries,
+      // Although this completion is "global" in the sense of an Angular expression (there is no
+      // explicit receiver), it is not "global" in a TypeScript sense since Angular expressions
+      // have the component as an implicit receiver.
+      isGlobalCompletion: false,
+      isMemberCompletion: true,
+      isNewIdentifierLocation: false,
+    };
+  }
+
+  /**
+   * Get the details of a specific completion for a property expression in a global context (e.g.
+   * `{{y|}}`).
+   */
+  private getGlobalPropertyExpressionCompletionDetails(
+    this: PropertyExpressionCompletionBuilder,
+    entryName: string,
+    formatOptions: ts.FormatCodeOptions | ts.FormatCodeSettings | undefined,
+    preferences: ts.UserPreferences | undefined,
+    data: ts.CompletionEntryData | undefined,
+  ): ts.CompletionEntryDetails | undefined {
+    const completions = this.templateTypeChecker.getGlobalCompletions(
+      this.template,
+      this.component,
+      this.node,
+    );
+    if (completions === null) {
+      return undefined;
+    }
+    const {componentContext, templateContext} = completions;
+
+    if (templateContext.has(entryName)) {
+      const entry = templateContext.get(entryName)!;
+      // Entries that reference a symbol in the template context refer either to local references
+      // or variables.
+      const symbol = this.templateTypeChecker.getSymbolOfNode(
+        entry.node,
+        this.component,
+      ) as TemplateDeclarationSymbol | null;
+      if (symbol === null) {
+        return undefined;
+      }
+
+      const {kind, displayParts, documentation, tags} = getSymbolDisplayInfo(
+        this.tsLS,
+        this.typeChecker,
+        symbol,
+        this.templateTypeChecker,
+      );
+      return {
+        kind: unsafeCastDisplayInfoKindToScriptElementKind(kind),
+        name: entryName,
+        kindModifiers: ts.ScriptElementKindModifier.none,
+        displayParts,
+        documentation,
+        tags,
+      };
+    } else {
+      return this.tsLS.getCompletionEntryDetails(
+        componentContext.tcbPath,
+        componentContext.positionInFile,
+        entryName,
+        formatOptions,
+        /* source */ undefined,
+        preferences,
+        data,
+      );
+    }
+  }
+
+  /**
+   * Get the `ts.Symbol` of a specific completion for a property expression in a global context
+   * (e.g. `{{y|}}`).
+   */
+  private getGlobalPropertyExpressionCompletionSymbol(
+    this: PropertyExpressionCompletionBuilder,
+    entryName: string,
+  ): ts.Symbol | undefined {
+    const completions = this.templateTypeChecker.getGlobalCompletions(
+      this.template,
+      this.component,
+      this.node,
+    );
+    if (completions === null) {
+      return undefined;
+    }
+    const {componentContext, templateContext} = completions;
+    if (templateContext.has(entryName)) {
+      const node: TmplAstReference | TmplAstVariable | TmplAstLetDeclaration =
+        templateContext.get(entryName)!.node;
+      const symbol = this.templateTypeChecker.getSymbolOfNode(
+        node,
+        this.component,
+      ) as TemplateDeclarationSymbol | null;
+      if (symbol === null || this.templateTypeChecker.getTsSymbolOfSymbol(symbol) === null) {
+        return undefined;
+      }
+      return this.templateTypeChecker.getTsSymbolOfSymbol(symbol)!;
+    } else {
+      return this.tsLS.getCompletionEntrySymbol(
+        componentContext.tcbPath,
+        componentContext.positionInFile,
+        entryName,
+        /* source */ undefined,
+      );
+    }
+  }
+
+  private isElementTagCompletion(): this is CompletionBuilder<TmplAstElement | TmplAstText> {
+    if (this.node instanceof TmplAstText) {
+      const positionInTextNode = this.position - this.node.sourceSpan.start.offset;
+      // We only provide element completions in a text node when there is an open tag immediately
+      // to the left of the position.
+      return this.node.value.substring(0, positionInTextNode).endsWith('<');
+    } else if (this.node instanceof TmplAstElement) {
+      return this.nodeContext === CompletionNodeContext.ElementTag;
+    }
+    return false;
+  }
+
+  private getElementTagCompletion(
+    this: CompletionBuilder<TmplAstElement | TmplAstText>,
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    const templateTypeChecker = this.compiler.getTemplateTypeChecker();
+
+    let start: number;
+    let length: number;
+    if (this.node instanceof TmplAstElement) {
+      // The replacementSpan is the tag name.
+      start = this.node.sourceSpan.start.offset + 1; // account for leading '<'
+      length = this.node.name.length;
+    } else {
+      const positionInTextNode = this.position - this.node.sourceSpan.start.offset;
+      const textToLeftOfPosition = this.node.value.substring(0, positionInTextNode);
+      start = this.node.sourceSpan.start.offset + textToLeftOfPosition.lastIndexOf('<') + 1;
+      // We only autocomplete immediately after the < so we don't replace any existing text
+      length = 0;
+    }
+
+    const replacementSpan: ts.TextSpan = {start, length};
+
+    let potentialTags = Array.from(
+      templateTypeChecker.getPotentialElementTags(this.component, this.tsLS, {
+        includeExternalModule: options?.includeCompletionsForModuleExports ?? false,
+      }),
+    );
+    // Don't provide non-Angular tags (directive === null) because we expect other extensions
+    // (i.e. Emmet) to provide those for HTML files.
+    potentialTags = potentialTags.filter(([_, directive]) => directive !== null);
+    const directiveCompletionDetailMap = new Map<string, DirectiveInfoForCompletionDetail>();
+
+    const entries: ts.CompletionEntry[] = [];
+    for (let [tag, directive] of potentialTags) {
+      if (
+        directive?.tsCompletionEntryInfos != null &&
+        directive.tsCompletionEntryInfos.length > 0
+      ) {
+        directiveCompletionDetailMap.set(tag, {
+          fileName: directive.ref.filePath,
+          entryName: directive.ref.name,
+          pos: directive.ref.position,
+          attrKind: null,
+
+          // The Angular LS only supports displaying one directive at a time when
+          // providing the completion item, even if it's exported by multiple modules.
+          symbolFileName: directive.tsCompletionEntryInfos[0].tsCompletionEntrySymbolFileName,
+          symbolName: directive.tsCompletionEntryInfos[0].tsCompletionEntrySymbolName,
+        });
+      }
+      entries.push({
+        kind: tagCompletionKind(directive),
+        name: tag,
+        sortText: tag,
+        replacementSpan,
+        hasAction: directive?.isInScope === true ? undefined : true,
+        data: directive?.tsCompletionEntryInfos?.[0]?.tsCompletionEntryData,
+      });
+    }
+
+    directiveInfoForCompletionDetailCache = directiveCompletionDetailMap;
+    return {
+      entries,
+      isGlobalCompletion: false,
+      isMemberCompletion: false,
+      isNewIdentifierLocation: false,
+    };
+  }
+
+  private getTsNodeAtPosition(filePath: string, position: number): ts.Node | null {
+    const sf = this.compiler.getCurrentProgram().getSourceFile(filePath);
+    if (!sf) {
+      return null;
+    }
+    return findTightestNode(sf, position) ?? null;
+  }
+
+  private getElementTagCompletionDetails(
+    this: CompletionBuilder<TmplAstElement | TmplAstText>,
+    entryName: string,
+    data: ts.CompletionEntryData | undefined,
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.CompletionEntryDetails | undefined {
+    const templateTypeChecker = this.compiler.getTemplateTypeChecker();
+    const directiveCompletionDetail = directiveInfoForCompletionDetailCache.get(entryName);
+
+    let directive: PotentialDirective | null | undefined;
+
+    if (directiveCompletionDetail === undefined) {
+      const tagMap = templateTypeChecker.getElementsInFileScope(this.component);
+      directive = tagMap.get(entryName);
+    } else {
+      const {fileName, entryName: directiveName, pos} = directiveCompletionDetail;
+      const node = this.getTsNodeAtPosition(fileName, pos)?.parent;
+      if (
+        node !== undefined &&
+        ts.isClassDeclaration(node) &&
+        node.name?.getText() === directiveName
+      ) {
+        directive = templateTypeChecker.getDirectiveScopeData(node, false, {
+          tsCompletionEntrySymbolFileName: directiveCompletionDetail.symbolFileName,
+          tsCompletionEntryData: data,
+          tsCompletionEntrySymbolName: directiveCompletionDetail.symbolName,
+        });
       }
     }
-    for (const input of Object.values(summary.inputs)) {
-      inputs.add(input);
+
+    if (directive === undefined || directive === null) {
+      return undefined;
     }
-    for (const output of Object.values(summary.outputs)) {
-      outputs.add(output);
+
+    const displayInfo = getDirectiveDisplayInfo(this.tsLS, directive);
+    const displayParts = displayInfo.displayParts;
+    const documentation = displayInfo.documentation;
+    const tags = displayInfo.tags;
+
+    let codeActions: ts.CodeAction[] | undefined;
+    if (!directive.isInScope) {
+      const importOn = standaloneTraitOrNgModule(templateTypeChecker, this.component);
+
+      const codeActionsCache =
+        importOn !== null
+          ? getCodeActionToImportTheDirectiveDeclaration(
+              this.compiler,
+              this.component,
+              importOn,
+              directive,
+              this.tsLS,
+              options?.includeCompletionsWithInsertText,
+              options,
+            )
+          : undefined;
+
+      codeActions =
+        codeActionsCache !== undefined && codeActionsCache.length > 0
+          ? [codeActionsCache[0]]
+          : undefined;
+    }
+
+    return {
+      kind: tagCompletionKind(directive),
+      name: entryName,
+      kindModifiers: ts.ScriptElementKindModifier.none,
+      displayParts,
+      documentation,
+      tags,
+      codeActions,
+    };
+  }
+
+  private getElementTagCompletionSymbol(
+    this: CompletionBuilder<TmplAstElement | TmplAstText>,
+    entryName: string,
+  ): ts.Symbol | undefined {
+    const templateTypeChecker = this.compiler.getTemplateTypeChecker();
+
+    const tagMap = templateTypeChecker.getPotentialElementTags(this.component, this.tsLS, {
+      includeExternalModule: true,
+    });
+    if (!tagMap.has(entryName)) {
+      return undefined;
+    }
+
+    const directive = tagMap.get(entryName)!;
+    const decl = getClassDeclarationFromSymbolReference(this.tsLS, directive.ref);
+
+    if (!decl || !ts.isClassDeclaration(decl)) return undefined;
+    return decl.name ? this.typeChecker.getSymbolAtLocation(decl.name) : undefined;
+  }
+
+  private isAnimationCompletion(): this is ElementAnimationCompletionBuilder {
+    return (
+      (this.node instanceof TmplAstBoundAttribute &&
+        this.node.type === BindingType.LegacyAnimation) ||
+      (this.node instanceof TmplAstBoundEvent && this.node.type === ParsedEventType.LegacyAnimation)
+    );
+  }
+
+  private getAnimationCompletions(
+    this: ElementAnimationCompletionBuilder,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    if (this.node instanceof TmplAstBoundAttribute) {
+      const animations = this.compiler.getTemplateTypeChecker().getDirectiveMetadata(this.component)
+        ?.animationTriggerNames?.staticTriggerNames;
+      const replacementSpan = makeReplacementSpanFromParseSourceSpan(this.node.keySpan);
+
+      if (animations === undefined) {
+        return undefined;
+      }
+
+      const entries = buildAnimationCompletionEntries(
+        [...animations, '.disabled'],
+        replacementSpan,
+        DisplayInfoKind.ATTRIBUTE,
+      );
+      return {
+        entries,
+        isGlobalCompletion: false,
+        isMemberCompletion: false,
+        isNewIdentifierLocation: true,
+      };
+    } else {
+      const animationNameSpan = buildAnimationNameSpan(this.node);
+      const phaseSpan = buildAnimationPhaseSpan(this.node);
+      if (isWithin(this.position, animationNameSpan)) {
+        const animations = this.compiler
+          .getTemplateTypeChecker()
+          .getDirectiveMetadata(this.component)?.animationTriggerNames?.staticTriggerNames;
+        const replacementSpan = makeReplacementSpanFromParseSourceSpan(animationNameSpan);
+
+        if (animations === undefined) {
+          return undefined;
+        }
+
+        const entries = buildAnimationCompletionEntries(
+          animations,
+          replacementSpan,
+          DisplayInfoKind.EVENT,
+        );
+        return {
+          entries,
+          isGlobalCompletion: false,
+          isMemberCompletion: false,
+          isNewIdentifierLocation: true,
+        };
+      }
+      if (phaseSpan !== null && isWithin(this.position, phaseSpan)) {
+        const replacementSpan = makeReplacementSpanFromParseSourceSpan(phaseSpan);
+        const entries = buildAnimationCompletionEntries(
+          ANIMATION_PHASES,
+          replacementSpan,
+          DisplayInfoKind.EVENT,
+        );
+        return {
+          entries,
+          isGlobalCompletion: false,
+          isMemberCompletion: false,
+          isNewIdentifierLocation: true,
+        };
+      }
+      return undefined;
     }
   }
-  for (const name of inputs) {
-    // Add banana-in-a-box syntax
-    // https://angular.io/guide/template-syntax#two-way-binding-
-    if (outputs.has(`${name}Change`)) {
-      bananas.add(name);
-    }
+
+  private isElementAttributeCompletion(): this is ElementAttributeCompletionBuilder {
+    return (
+      (this.nodeContext === CompletionNodeContext.ElementAttributeKey ||
+        this.nodeContext === CompletionNodeContext.TwoWayBinding) &&
+      (this.node instanceof TmplAstElement ||
+        this.node instanceof TmplAstBoundAttribute ||
+        this.node instanceof TmplAstTextAttribute ||
+        this.node instanceof TmplAstBoundEvent)
+    );
   }
-  return {templateRefs, inputs, outputs, bananas, others};
+
+  private getElementAttributeCompletions(
+    this: ElementAttributeCompletionBuilder,
+    options: ts.GetCompletionsAtPositionOptions | undefined,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    let element: TmplAstElement | TmplAstTemplate;
+    if (this.node instanceof TmplAstElement) {
+      element = this.node;
+    } else if (
+      this.nodeParent instanceof TmplAstElement ||
+      this.nodeParent instanceof TmplAstTemplate
+    ) {
+      element = this.nodeParent;
+    } else {
+      // Nothing to do without an element to process.
+      return undefined;
+    }
+    if (
+      !element.isSelfClosing &&
+      element.endSourceSpan !== null &&
+      isWithin(this.position, element.endSourceSpan)
+    ) {
+      return undefined;
+    }
+
+    let replacementSpan: ts.TextSpan | undefined = undefined;
+    if (
+      (this.node instanceof TmplAstBoundAttribute ||
+        this.node instanceof TmplAstBoundEvent ||
+        this.node instanceof TmplAstTextAttribute) &&
+      this.node.keySpan !== undefined
+    ) {
+      replacementSpan = makeReplacementSpanFromParseSourceSpan(this.node.keySpan);
+    }
+
+    let insertSnippet: true | undefined;
+    if (options?.includeCompletionsWithSnippetText && options.includeCompletionsWithInsertText) {
+      if (this.node instanceof TmplAstBoundEvent && isBoundEventWithSyntheticHandler(this.node)) {
+        replacementSpan = makeReplacementSpanFromParseSourceSpan(this.node.sourceSpan);
+        insertSnippet = true;
+      }
+
+      const isBoundAttributeValueEmpty =
+        this.node instanceof TmplAstBoundAttribute &&
+        (this.node.valueSpan === undefined ||
+          (this.node.value instanceof ASTWithSource && this.node.value.ast instanceof EmptyExpr));
+      if (isBoundAttributeValueEmpty) {
+        replacementSpan = makeReplacementSpanFromParseSourceSpan(this.node.sourceSpan);
+        insertSnippet = true;
+      }
+
+      if (this.node instanceof TmplAstTextAttribute && this.node.keySpan !== undefined) {
+        // The `sourceSpan` only includes `ngFor` and the `valueSpan` is always empty even if
+        // there is something there because we split this up into the desugared AST, `ngFor
+        // ngForOf=""`.
+        const nodeStart = this.node.keySpan.start.getContext(1, 1);
+        if (nodeStart?.before[0] === '*') {
+          const nodeEnd = this.node.keySpan.end.getContext(1, 1);
+          if (nodeEnd?.after[0] !== '=') {
+            // *ngFor -> *ngFor="¦"
+            insertSnippet = true;
+          }
+        } else {
+          if (this.node.value === '') {
+            replacementSpan = makeReplacementSpanFromParseSourceSpan(this.node.sourceSpan);
+            insertSnippet = true;
+          }
+        }
+      }
+
+      if (this.node instanceof TmplAstElement) {
+        // <div ¦ />
+        insertSnippet = true;
+      }
+    }
+
+    const attrTable = buildAttributeCompletionTable(
+      this.component,
+      element,
+      this.compiler.getTemplateTypeChecker(),
+      this.tsLS,
+      options?.includeCompletionsForModuleExports,
+    );
+
+    let entries: ts.CompletionEntry[] = [];
+    const directiveCompletionDetailMap = new Map<string, DirectiveInfoForCompletionDetail>();
+
+    for (const [key, completion] of attrTable.entries()) {
+      // First, filter out completions that don't make sense for the current node. For example, if
+      // the user is completing on a property binding `[foo|]`, don't offer output event
+      // completions.
+      if (!shouldIncludeAttributeCompletion(completion, this.node, this.nodeContext)) {
+        continue;
+      }
+
+      // Save tsCompletionEntryInfos if present and completion has a directive property
+      if (
+        'directive' in completion &&
+        completion.directive.tsCompletionEntryInfos !== null &&
+        completion.directive.tsCompletionEntryInfos.length > 0
+      ) {
+        directiveCompletionDetailMap.set(key, {
+          fileName: completion.directive.ref.filePath,
+          entryName: completion.directive.ref.name,
+          pos: completion.directive.ref.position,
+          attrKind: completion.kind,
+
+          // The Angular LS only supports displaying one directive at a time when
+          // providing the completion item, even if it's exported by multiple modules.
+          symbolFileName:
+            completion.directive.tsCompletionEntryInfos[0].tsCompletionEntrySymbolFileName,
+          symbolName: completion.directive.tsCompletionEntryInfos[0].tsCompletionEntrySymbolName,
+        });
+      }
+
+      // Is the completion in an attribute context (instead of a property context)?
+      const isAttributeContext =
+        this.node instanceof TmplAstElement || this.node instanceof TmplAstTextAttribute;
+      // Is the completion for an element (not an <ng-template>)?
+      const isElementContext =
+        this.node instanceof TmplAstElement || this.nodeParent instanceof TmplAstElement;
+
+      addAttributeCompletionEntries(
+        entries,
+        completion,
+        isAttributeContext,
+        isElementContext,
+        replacementSpan,
+        insertSnippet,
+      );
+    }
+
+    directiveInfoForCompletionDetailCache = directiveCompletionDetailMap;
+
+    return {
+      entries,
+      isGlobalCompletion: false,
+      isMemberCompletion: false,
+      isNewIdentifierLocation: true,
+    };
+  }
+
+  private getElementAttributeCompletionDetails(
+    this: ElementAttributeCompletionBuilder,
+    entryName: string,
+    data: ts.CompletionEntryData | undefined,
+    preferences: ts.UserPreferences | undefined,
+  ): ts.CompletionEntryDetails | undefined {
+    // `entryName` here may be `foo` or `[foo]`, depending on which suggested completion the user
+    // chose. Strip off any binding syntax to get the real attribute name.
+    const {name, kind} = stripBindingSugar(entryName);
+
+    let element: TmplAstElement | TmplAstTemplate;
+    if (this.node instanceof TmplAstElement || this.node instanceof TmplAstTemplate) {
+      element = this.node;
+    } else if (
+      this.nodeParent instanceof TmplAstElement ||
+      this.nodeParent instanceof TmplAstTemplate
+    ) {
+      element = this.nodeParent;
+    } else {
+      // Nothing to do without an element to process.
+      return undefined;
+    }
+
+    const templateTypeChecker = this.compiler.getTemplateTypeChecker();
+
+    const directiveCompletionDetail = directiveInfoForCompletionDetailCache.get(name);
+    let directive: PotentialDirective | null = null;
+    let attrKind: null | AttributeCompletionKind = null;
+
+    /**
+     * If a directive is present on the node, the directive may be a host directive,
+     * the `classPropertyName` can't get from the directive meta by the entry name.
+     * So get it from the `attrTable`.
+     *
+     * If the directive is out of the component scope, the host directive is not available,
+     * so the `classPropertyName` can get from the directive meta by the entry name.
+     */
+    let classPropertyName: string | null = null;
+
+    if (directiveCompletionDetail === undefined) {
+      // If the directive completion detail is not available in the cache, it means that the directive
+      // is in the current component scope. Get the directive from the attribute completion table.
+      const attrTable = buildAttributeCompletionTable(
+        this.component,
+        element,
+        templateTypeChecker,
+        this.tsLS,
+        false /* includeExternalModule. Avoid getting the global completion item from the tsLs */,
+      );
+      const completion = attrTable.get(name);
+      if (completion === undefined) {
+        return undefined;
+      }
+      directive = 'directive' in completion ? completion.directive : null;
+      attrKind = completion.kind;
+      classPropertyName = 'classPropertyName' in completion ? completion.classPropertyName : null;
+    } else {
+      const {fileName, entryName: directiveName, pos} = directiveCompletionDetail;
+      const node = this.getTsNodeAtPosition(fileName, pos)?.parent;
+      if (
+        node !== undefined &&
+        ts.isClassDeclaration(node) &&
+        node.name?.getText() === directiveName
+      ) {
+        directive = templateTypeChecker.getDirectiveScopeData(node, false, {
+          tsCompletionEntrySymbolFileName: directiveCompletionDetail.symbolFileName,
+          tsCompletionEntryData: data,
+          tsCompletionEntrySymbolName: directiveCompletionDetail.symbolName,
+        });
+        attrKind = directiveCompletionDetail.attrKind;
+        classPropertyName = getClassPropertyNameFromDirective(
+          attrKind,
+          name,
+          directive,
+          templateTypeChecker,
+          this.tsLS,
+        );
+      }
+    }
+
+    if (attrKind === null) {
+      return undefined;
+    }
+
+    let displayParts: ts.SymbolDisplayPart[] = [];
+    let documentation: ts.SymbolDisplayPart[] | undefined = undefined;
+    let tags: ts.JSDocTagInfo[] | undefined = undefined;
+    let info: DisplayInfo | null;
+    switch (attrKind) {
+      case AttributeCompletionKind.DomEvent:
+      case AttributeCompletionKind.DomAttribute:
+      case AttributeCompletionKind.DomProperty:
+        // TODO(alxhub): ideally we would show the same documentation as quick info here. However,
+        // since these bindings don't exist in the TCB, there is no straightforward way to
+        // retrieve a `ts.Symbol` for the field in the TS DOM definition.
+        displayParts = [];
+        break;
+      case AttributeCompletionKind.DirectiveAttribute:
+        if (directive === null) {
+          break;
+        }
+        info = getDirectiveDisplayInfo(this.tsLS, directive);
+        displayParts = info.displayParts;
+        documentation = info.documentation;
+        tags = info.tags;
+        break;
+      case AttributeCompletionKind.StructuralDirectiveAttribute:
+      case AttributeCompletionKind.DirectiveInput:
+      case AttributeCompletionKind.DirectiveOutput:
+        if (directive === null) {
+          break;
+        }
+        const propertySymbol = getAttributeCompletionSymbol(
+          attrKind,
+          directive,
+          classPropertyName,
+          this.typeChecker,
+          this.tsLS,
+        );
+        if (propertySymbol === null) {
+          break;
+        }
+
+        let kind: DisplayInfoKind;
+        if (attrKind === AttributeCompletionKind.DirectiveInput) {
+          kind = DisplayInfoKind.PROPERTY;
+        } else if (attrKind === AttributeCompletionKind.DirectiveOutput) {
+          kind = DisplayInfoKind.EVENT;
+        } else {
+          kind = DisplayInfoKind.DIRECTIVE;
+        }
+
+        info = getTsSymbolDisplayInfo(
+          this.tsLS,
+          this.typeChecker,
+          propertySymbol,
+          kind,
+          directive.ref.name,
+        );
+        if (info === null) {
+          break;
+        }
+        displayParts = info.displayParts;
+        documentation = info.documentation;
+        tags = info.tags;
+    }
+
+    let codeActions: ts.CodeAction[] | undefined;
+    if (directive !== null && !directive.isInScope) {
+      const importOn = standaloneTraitOrNgModule(templateTypeChecker, this.component);
+
+      const codeActionsCache =
+        importOn !== null
+          ? getCodeActionToImportTheDirectiveDeclaration(
+              this.compiler,
+              this.component,
+              importOn,
+              directive,
+              this.tsLS,
+              preferences?.includeCompletionsWithInsertText,
+              preferences,
+            )
+          : undefined;
+
+      codeActions =
+        codeActionsCache !== undefined && codeActionsCache.length > 0
+          ? [codeActionsCache[0]]
+          : undefined;
+    }
+
+    return {
+      name: entryName,
+      kind: unsafeCastDisplayInfoKindToScriptElementKind(kind as DisplayInfoKind),
+      kindModifiers: ts.ScriptElementKindModifier.none,
+      displayParts,
+      documentation,
+      tags,
+      codeActions,
+    };
+  }
+
+  private getElementAttributeCompletionSymbol(
+    this: ElementAttributeCompletionBuilder,
+    attribute: string,
+  ): ts.Symbol | undefined {
+    const {name} = stripBindingSugar(attribute);
+
+    let element: TmplAstElement | TmplAstTemplate;
+    if (this.node instanceof TmplAstElement || this.node instanceof TmplAstTemplate) {
+      element = this.node;
+    } else if (
+      this.nodeParent instanceof TmplAstElement ||
+      this.nodeParent instanceof TmplAstTemplate
+    ) {
+      element = this.nodeParent;
+    } else {
+      // Nothing to do without an element to process.
+      return undefined;
+    }
+
+    const attrTable = buildAttributeCompletionTable(
+      this.component,
+      element,
+      this.compiler.getTemplateTypeChecker(),
+      this.tsLS,
+      true,
+    );
+
+    if (!attrTable.has(name)) {
+      return undefined;
+    }
+
+    const completion = attrTable.get(name)!;
+    return (
+      getAttributeCompletionSymbol(
+        completion.kind,
+        'directive' in completion ? completion.directive : null,
+        'classPropertyName' in completion ? completion.classPropertyName : null,
+        this.typeChecker,
+        this.tsLS,
+      ) ?? undefined
+    );
+  }
+
+  private isPipeCompletion(): this is PipeCompletionBuilder {
+    return this.node instanceof BindingPipe;
+  }
+
+  private getPipeCompletions(
+    this: PipeCompletionBuilder,
+  ): ts.WithMetadata<ts.CompletionInfo> | undefined {
+    const pipes = this.templateTypeChecker
+      .getPotentialPipes(this.component)
+      .filter((p: PotentialPipe) => p.isInScope);
+    if (pipes === null) {
+      return undefined;
+    }
+
+    const replacementSpan = makeReplacementSpanFromAst(this.node);
+    const entries: ts.CompletionEntry[] = [];
+
+    for (const pipe of pipes) {
+      if (pipe.name !== null) {
+        entries.push({
+          name: pipe.name,
+          sortText: pipe.name,
+          kind: unsafeCastDisplayInfoKindToScriptElementKind(DisplayInfoKind.PIPE),
+          replacementSpan,
+        });
+      }
+    }
+
+    return {
+      entries,
+      isGlobalCompletion: false,
+      isMemberCompletion: false,
+      isNewIdentifierLocation: false,
+    };
+  }
+
+  /**
+   * From the AST node of the cursor position, include completion of string literals, number
+   * literals, `true`, `false`, `null`, and `undefined`.
+   */
+  private isValidNodeContextCompletion(completion: ts.CompletionEntry): boolean {
+    if (completion.kind === ts.ScriptElementKind.string) {
+      // 'string' kind includes both string literals and number literals
+      return true;
+    }
+    if (completion.kind === ts.ScriptElementKind.keyword) {
+      return (
+        completion.name === 'true' || completion.name === 'false' || completion.name === 'null'
+      );
+    }
+    if (completion.kind === ts.ScriptElementKind.variableElement) {
+      return completion.name === 'undefined';
+    }
+    return false;
+  }
+}
+
+function makeReplacementSpanFromParseSourceSpan(span: ParseSourceSpan): ts.TextSpan {
+  return {
+    start: span.start.offset,
+    length: span.end.offset - span.start.offset,
+  };
+}
+
+function makeReplacementSpanFromAst(
+  node:
+    | PropertyRead
+    | SafePropertyRead
+    | BindingPipe
+    | EmptyExpr
+    | LiteralPrimitive
+    | BoundEvent
+    | TmplAstLetDeclaration,
+): ts.TextSpan | undefined {
+  if (
+    node instanceof EmptyExpr ||
+    node instanceof LiteralPrimitive ||
+    node instanceof BoundEvent ||
+    node instanceof TmplAstLetDeclaration
+  ) {
+    // empty nodes do not replace any existing text
+    return undefined;
+  }
+
+  return {
+    start: node.nameSpan.start,
+    length: node.nameSpan.end - node.nameSpan.start,
+  };
+}
+
+function tagCompletionKind(directive: PotentialDirective | null): ts.ScriptElementKind {
+  let kind: DisplayInfoKind;
+  if (directive === null) {
+    kind = DisplayInfoKind.ELEMENT;
+  } else if (directive.isComponent) {
+    kind = DisplayInfoKind.COMPONENT;
+  } else {
+    kind = DisplayInfoKind.DIRECTIVE;
+  }
+  return unsafeCastDisplayInfoKindToScriptElementKind(kind);
+}
+
+function buildAnimationNameSpan(node: TmplAstBoundEvent): ParseSourceSpan {
+  return new ParseSourceSpan(node.keySpan.start, node.keySpan.start.moveBy(node.name.length));
+}
+
+function buildAnimationPhaseSpan(node: TmplAstBoundEvent): ParseSourceSpan | null {
+  if (node.phase !== null) {
+    return new ParseSourceSpan(node.keySpan.end.moveBy(-node.phase.length), node.keySpan.end);
+  }
+  return null;
+}
+
+function getClassPropertyNameFromDirective(
+  attrKind: AttributeCompletionKind | null,
+  attrName: string,
+  directive: PotentialDirective | null,
+  templateTypeChecker: TemplateTypeChecker,
+  ls?: ts.LanguageService,
+): string | null {
+  if (directive === null || attrKind === null) {
+    return null;
+  }
+  const dirNode = ls ? getClassDeclarationFromSymbolReference(ls, directive.ref) : null;
+
+  if (!dirNode || !ts.isClassDeclaration(dirNode)) {
+    return null;
+  }
+  const meta = templateTypeChecker.getDirectiveMetadata(dirNode);
+  switch (attrKind) {
+    case AttributeCompletionKind.DirectiveInput:
+      return meta?.inputs.getByBindingPropertyName(attrName)?.[0].classPropertyName ?? null;
+    case AttributeCompletionKind.DirectiveOutput:
+      return meta?.outputs.getByBindingPropertyName(attrName)?.[0].classPropertyName ?? null;
+    default:
+      return null;
+  }
 }

@@ -1,22 +1,20 @@
+load("//tools:defaults.bzl", "ts_config")
+
 package(default_visibility = ["//visibility:public"])
 
-load("@npm_bazel_typescript//:index.bzl", "ts_config")
-load("//tools:defaults.bzl", "nodejs_binary")
-
-exports_files([
-    "tsconfig.json",
-    "jasmine-seed-generator.js",
-])
-
 ts_config(
-    name = "tsconfig-test",
-    src = "tsconfig-test.json",
-    deps = ["tsconfig.json"],
+    name = "tsconfig_build",
+    src = "tsconfig.json",
+    deps = ["//:node_modules/@types/node"],
 )
 
-nodejs_binary(
-    name = "inline-package-json-deps",
-    entry_point = "inline-package-json-deps.js",
+ts_config(
+    name = "tsconfig_test",
+    src = "tsconfig-test.json",
+    deps = [
+        ":tsconfig_build",
+        "//:node_modules/@types/jasmine",
+    ],
 )
 
 platform(

@@ -1,8 +1,8 @@
-load("//tools:defaults.bzl", "ng_package", "ts_api_guardian_test_npm_package", "ts_library")
+load("//tools:defaults.bzl", "api_golden_test_npm_package", "ng_package", "ts_project")
 
 package(default_visibility = ["//visibility:public"])
 
-ts_library(
+ts_project(
     name = "localize",
     srcs = glob(
         [
@@ -10,7 +10,6 @@ ts_library(
             "src/**/*.ts",
         ],
     ),
-    module_name = "@angular/localize",
     deps = [
         "//packages/localize/src/localize",
         "//packages/localize/src/utils",
@@ -18,15 +17,19 @@ ts_library(
 )
 
 ng_package(
-    name = "npm_package",
     srcs = [
         "package.json",
-        "//packages/localize/init:package.json",
     ],
-    entry_point = ":index.ts",
     nested_packages = [
         "//packages/localize/schematics:npm_package",
-        "//packages/localize/src/tools:npm_package",
+        "//packages/localize/tools:npm_package",
+    ],
+    package = "@angular/localize",
+    replace_prefixes = {
+        "tools/npm_package": "tools",
+    },
+    side_effect_entry_points = [
+        "@angular/localize/init",
     ],
     tags = [
         "release-with-framework",
@@ -37,12 +40,23 @@ ng_package(
     ],
 )
 
-ts_api_guardian_test_npm_package(
+api_golden_test_npm_package(
     name = "localize_api",
-    actualDir = "angular/packages/localize/npm_package",
     data = [
         ":npm_package",
         "//goldens:public-api",
     ],
-    goldenDir = "angular/goldens/public-api/localize",
+    golden_dir = "goldens/public-api/localize",
+    npm_package = "packages/localize/npm_package",
+    # The logic for the localize function is exported in the primary entry-point, but users
+    # are not supposed to import it from there. We still want to guard these exports though.
+    strip_export_pattern = "^ɵ(?!.localize|LocalizeFn|TranslateFn)",
+)
+
+filegroup(
+    name = "files_for_docgen",
+    srcs = glob([
+        "*.ts",
+        "src/**/*.ts",
+    ]) + ["PACKAGE.md"],
 )

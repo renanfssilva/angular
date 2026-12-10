@@ -1,56 +1,69 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {DOCUMENT, ɵparseCookieValue as parseCookieValue} from '@angular/common';
-import {Inject, Injectable, InjectionToken, PLATFORM_ID} from '@angular/core';
+import {
+  EnvironmentInjector,
+  inject,
+  Injectable,
+  InjectionToken,
+  runInInjectionContext,
+  Service,
+} from '@angular/core';
 import {Observable} from 'rxjs';
+import {DOCUMENT, ɵparseCookieValue as parseCookieValue, PlatformLocation} from '../../index';
 
-import {HttpHandler} from './backend';
-import {HttpInterceptor} from './interceptor';
+import type {HttpHandler} from './backend';
+import type {HttpHandlerFn, HttpInterceptor} from './interceptor';
 import {HttpRequest} from './request';
 import {HttpEvent} from './response';
 
-export const XSRF_COOKIE_NAME = new InjectionToken<string>('XSRF_COOKIE_NAME');
-export const XSRF_HEADER_NAME = new InjectionToken<string>('XSRF_HEADER_NAME');
+export const XSRF_ENABLED = new InjectionToken<boolean>(
+  typeof ngDevMode !== 'undefined' && ngDevMode ? 'XSRF_ENABLED' : '',
+  {
+    factory: () => true,
+  },
+);
 
-/**
- * Retrieves the current XSRF token to use with the next outgoing request.
- *
- * @publicApi
- */
-export abstract class HttpXsrfTokenExtractor {
-  /**
-   * Get the XSRF token to use with an outgoing request.
-   *
-   * Will be called for every request, so the token may change between requests.
-   */
-  abstract getToken(): string|null;
-}
+export const XSRF_DEFAULT_COOKIE_NAME = 'XSRF-TOKEN';
+export const XSRF_COOKIE_NAME = new InjectionToken<string>(
+  typeof ngDevMode !== 'undefined' && ngDevMode ? 'XSRF_COOKIE_NAME' : '',
+  {
+    // Providing a factory implies that the token is provided in root by default
+    factory: () => XSRF_DEFAULT_COOKIE_NAME,
+  },
+);
+
+export const XSRF_DEFAULT_HEADER_NAME = 'X-XSRF-TOKEN';
+export const XSRF_HEADER_NAME = new InjectionToken<string>(
+  typeof ngDevMode !== 'undefined' && ngDevMode ? 'XSRF_HEADER_NAME' : '',
+  {
+    factory: () => XSRF_DEFAULT_HEADER_NAME,
+  },
+);
 
 /**
  * `HttpXsrfTokenExtractor` which retrieves the token from a cookie.
  */
-@Injectable()
+@Service()
 export class HttpXsrfCookieExtractor implements HttpXsrfTokenExtractor {
+  private readonly cookieName = inject(XSRF_COOKIE_NAME);
+  private readonly doc = inject(DOCUMENT);
+
   private lastCookieString: string = '';
-  private lastToken: string|null = null;
+  private lastToken: string | null = null;
 
   /**
    * @internal for testing
    */
   parseCount: number = 0;
 
-  constructor(
-      @Inject(DOCUMENT) private doc: any, @Inject(PLATFORM_ID) private platform: string,
-      @Inject(XSRF_COOKIE_NAME) private cookieName: string) {}
-
-  getToken(): string|null {
-    if (this.platform === 'server') {
+  getToken(): string | null {
+    if (typeof ngServerMode !== 'undefined' && ngServerMode) {
       return null;
     }
     const cookieString = this.doc.cookie || '';
@@ -64,30 +77,70 @@ export class HttpXsrfCookieExtractor implements HttpXsrfTokenExtractor {
 }
 
 /**
+ * Retrieves the current XSRF token to use with the next outgoing request.
+ *
+ * @publicApi
+ */
+@Injectable({providedIn: 'root', useExisting: HttpXsrfCookieExtractor})
+export abstract class HttpXsrfTokenExtractor {
+  /**
+   * Get the XSRF token to use with an outgoing request.
+   *
+   * Will be called for every request, so the token may change between requests.
+   */
+  abstract getToken(): string | null;
+}
+
+export function xsrfInterceptorFn(
+  req: HttpRequest<unknown>,
+  next: HttpHandlerFn,
+): Observable<HttpEvent<unknown>> {
+  // Skip both non-mutating requests
+  // Non-mutating requests generally don't require a token.
+  if (
+    !inject(XSRF_ENABLED) ||
+    req.method === 'GET' ||
+    req.method === 'HEAD' ||
+    req.method === 'QUERY'
+  ) {
+    return next(req);
+  }
+
+  try {
+    const locationHref = inject(PlatformLocation).href;
+    const {origin: locationOrigin} = new URL(locationHref);
+    // We can use `new URL` to normalize a relative URL like '//something.com' to
+    // 'https://something.com' in order to make consistent same-origin comparisons.
+    const {origin: requestOrigin} = new URL(req.url, locationOrigin);
+
+    if (locationOrigin !== requestOrigin) {
+      return next(req);
+    }
+  } catch {
+    // Handle invalid URLs gracefully.
+    return next(req);
+  }
+
+  const token = inject(HttpXsrfTokenExtractor).getToken();
+  const headerName = inject(XSRF_HEADER_NAME);
+
+  // Be careful not to overwrite an existing header of the same name.
+  if (token != null && !req.headers.has(headerName)) {
+    req = req.clone({headers: req.headers.set(headerName, token)});
+  }
+  return next(req);
+}
+
+/**
  * `HttpInterceptor` which adds an XSRF token to eligible outgoing requests.
  */
 @Injectable()
 export class HttpXsrfInterceptor implements HttpInterceptor {
-  constructor(
-      private tokenService: HttpXsrfTokenExtractor,
-      @Inject(XSRF_HEADER_NAME) private headerName: string) {}
+  private readonly injector = inject(EnvironmentInjector);
 
-  intercept(req: HttpRequest<any>, next: HttpHandler): Observable<HttpEvent<any>> {
-    const lcUrl = req.url.toLowerCase();
-    // Skip both non-mutating requests and absolute URLs.
-    // Non-mutating requests don't require a token, and absolute URLs require special handling
-    // anyway as the cookie set
-    // on our origin is not the same as the token expected by another origin.
-    if (req.method === 'GET' || req.method === 'HEAD' || lcUrl.startsWith('http://') ||
-        lcUrl.startsWith('https://')) {
-      return next.handle(req);
-    }
-    const token = this.tokenService.getToken();
-
-    // Be careful not to overwrite an existing header of the same name.
-    if (token !== null && !req.headers.has(this.headerName)) {
-      req = req.clone({headers: req.headers.set(this.headerName, token)});
-    }
-    return next.handle(req);
+  intercept(initialRequest: HttpRequest<any>, next: HttpHandler): Observable<HttpEvent<any>> {
+    return runInInjectionContext(this.injector, () =>
+      xsrfInterceptorFn(initialRequest, (downstreamRequest) => next.handle(downstreamRequest)),
+    );
   }
 }

@@ -1,14 +1,24 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {INJECTOR, InjectFlags, InjectionToken, Injector, Optional, ɵɵdefineInjectable, ɵɵdefineInjector, ɵɵinject} from '@angular/core';
-import {R3Injector, createInjector} from '@angular/core/src/di/r3_injector';
-import {expect} from '@angular/platform-browser/testing/src/matchers';
+import {
+  InjectionToken,
+  INJECTOR,
+  Injector,
+  Optional,
+  ɵɵdefineInjectable,
+  ɵɵdefineInjector,
+  ɵɵinject,
+} from '../../src/core';
+import {createInjector} from '../../src/di/create_injector';
+import {InternalInjectFlags} from '../../src/di/interface/injector';
+import {R3Injector} from '../../src/di/r3_injector';
+import {ERROR_DETAILS_PAGE_BASE_URL} from '../../src/error_details_base_url';
 
 describe('InjectorDef-based createInjector()', () => {
   class CircularA {
@@ -64,17 +74,18 @@ describe('InjectorDef-based createInjector()', () => {
       providedIn: null,
       // ChildService is derived from ServiceWithDep, so the factory function here must do the right
       // thing and create an instance of the requested type if one is given.
-      factory: (t?: typeof ServiceWithDep) => new (t || ServiceWithDep)(ɵɵinject(Service)),
+      factory: (t?: any) => new (t || ServiceWithDep)(ɵɵinject(Service)),
     });
   }
 
   class ServiceWithOptionalDep {
-    constructor(@Optional() readonly service: OptionalService|null) {}
+    constructor(@Optional() readonly service: OptionalService | null) {}
 
     static ɵprov = ɵɵdefineInjectable({
       token: ServiceWithOptionalDep,
       providedIn: null,
-      factory: () => new ServiceWithOptionalDep(ɵɵinject(OptionalService, InjectFlags.Optional)),
+      factory: () =>
+        new ServiceWithOptionalDep(ɵɵinject(OptionalService, InternalInjectFlags.Optional)),
     });
   }
 
@@ -114,7 +125,9 @@ describe('InjectorDef-based createInjector()', () => {
       factory: () => new DeepService(),
     });
 
-    ngOnDestroy(): void { deepServiceDestroyed = true; }
+    ngOnDestroy(): void {
+      deepServiceDestroyed = true;
+    }
   }
 
   let eagerServiceCreated: boolean = false;
@@ -125,19 +138,28 @@ describe('InjectorDef-based createInjector()', () => {
       factory: () => new EagerService(),
     });
 
-    constructor() { eagerServiceCreated = true; }
+    constructor() {
+      eagerServiceCreated = true;
+    }
   }
 
   let deepModuleCreated: boolean = false;
   class DeepModule {
-    constructor(eagerService: EagerService) { deepModuleCreated = true; }
+    constructor(eagerService: EagerService) {
+      deepModuleCreated = true;
+    }
 
+    static ɵfac = () => new DeepModule(ɵɵinject(EagerService));
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new DeepModule(ɵɵinject(EagerService)),
       imports: undefined,
       providers: [
         EagerService,
-        {provide: DeepService, useFactory: () => { throw new Error('Not overridden!'); }},
+        {
+          provide: DeepService,
+          useFactory: () => {
+            throw new Error('Not overridden!');
+          },
+        },
       ],
     });
 
@@ -151,7 +173,6 @@ describe('InjectorDef-based createInjector()', () => {
 
   class IntermediateModule {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new IntermediateModule(),
       imports: [DeepModule.safe()],
       providers: [],
     });
@@ -160,16 +181,23 @@ describe('InjectorDef-based createInjector()', () => {
   class InjectorWithDep {
     constructor(readonly service: Service) {}
 
-    static ɵinj = ɵɵdefineInjector({
-      factory: () => new InjectorWithDep(ɵɵinject(Service)),
-    });
+    static ɵfac = () => new InjectorWithDep(ɵɵinject(Service));
+    static ɵinj = ɵɵdefineInjector({});
   }
 
   class ChildService extends ServiceWithDep {}
 
+  abstract class AbstractService {
+    static ɵprov = ɵɵdefineInjectable({
+      token: AbstractService,
+      providedIn: null,
+      factory: () => new AbstractServiceImpl(),
+    });
+  }
+  class AbstractServiceImpl extends AbstractService {}
+
   class Module {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new Module(),
       imports: [IntermediateModule],
       providers: [
         ChildService,
@@ -186,13 +214,21 @@ describe('InjectorDef-based createInjector()', () => {
         CircularB,
         {provide: STATIC_TOKEN, useClass: StaticService, deps: [Service]},
         InjectorWithDep,
+        AbstractService,
       ],
     });
   }
 
+  const ABSTRACT_SERVICE_TOKEN_WITH_FACTORY = new InjectionToken<AbstractService>(
+    'ABSTRACT_SERVICE_TOKEN',
+    {
+      providedIn: Module,
+      factory: () => ɵɵinject(AbstractService),
+    },
+  );
+
   class OtherModule {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new OtherModule(),
       imports: undefined,
       providers: [],
     });
@@ -200,7 +236,6 @@ describe('InjectorDef-based createInjector()', () => {
 
   class ModuleWithMissingDep {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new ModuleWithMissingDep(),
       imports: undefined,
       providers: [ServiceWithMissingDep],
     });
@@ -210,7 +245,6 @@ describe('InjectorDef-based createInjector()', () => {
 
   class ImportsNotAModule {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new ImportsNotAModule(),
       imports: [NotAModule],
       providers: [],
     });
@@ -224,7 +258,9 @@ describe('InjectorDef-based createInjector()', () => {
       factory: () => new ScopedService(),
     });
 
-    ngOnDestroy(): void { scopedServiceDestroyed = true; }
+    ngOnDestroy(): void {
+      scopedServiceDestroyed = true;
+    }
   }
 
   class WrongScopeService {
@@ -237,24 +273,21 @@ describe('InjectorDef-based createInjector()', () => {
 
   class MultiProviderA {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new MultiProviderA(),
       providers: [{provide: LOCALE, multi: true, useValue: 'A'}],
     });
   }
 
   class MultiProviderB {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new MultiProviderB(),
       providers: [{provide: LOCALE, multi: true, useValue: 'B'}],
     });
   }
 
   class WithProvidersTest {
     static ɵinj = ɵɵdefineInjector({
-      factory: () => new WithProvidersTest(),
       imports: [
         {ngModule: MultiProviderA, providers: [{provide: LOCALE, multi: true, useValue: 'C'}]},
-        MultiProviderB
+        MultiProviderB,
       ],
       providers: [],
     });
@@ -272,20 +305,22 @@ describe('InjectorDef-based createInjector()', () => {
 
     class ChildModule {
       static ɵinj = ɵɵdefineInjector({
-        factory: () => new ChildModule(),
         imports: undefined,
         providers: [],
       });
-      constructor() { moduleRegistrations.push('ChildModule'); }
+      constructor() {
+        moduleRegistrations.push('ChildModule');
+      }
     }
 
     class RootModule {
       static ɵinj = ɵɵdefineInjector({
-        factory: () => new RootModule(),
         imports: [ChildModule],
         providers: [],
       });
-      constructor() { moduleRegistrations.push('RootModule'); }
+      constructor() {
+        moduleRegistrations.push('RootModule');
+      }
     }
     createInjector(RootModule);
     expect(moduleRegistrations).toEqual(['ChildModule', 'RootModule']);
@@ -297,47 +332,51 @@ describe('InjectorDef-based createInjector()', () => {
     expect(injector.get(Service)).toBe(instance);
   });
 
-  it('returns the default value if a provider isn\'t present',
-     () => { expect(injector.get(ServiceTwo, null)).toBeNull(); });
+  it("returns the default value if a provider isn't present", () => {
+    expect(injector.get(ServiceTwo, null)).toBeNull();
+  });
 
   it('should throw when no provider defined', () => {
-    expect(() => injector.get(ServiceTwo))
-        .toThrowError(
-            `R3InjectorError(Module)[ServiceTwo]: \n` +
-            `  NullInjectorError: No provider for ServiceTwo!`);
+    expect(() => injector.get(ServiceTwo)).toThrowError(
+      'NG0201: No provider found for `ServiceTwo`. ' +
+        'Source: Module. ' +
+        `Find more at ${ERROR_DETAILS_PAGE_BASE_URL}/NG0201`,
+    );
   });
 
   it('should throw without the module name when no module', () => {
     const injector = createInjector([ServiceTwo]);
-    expect(() => injector.get(ServiceTwo))
-        .toThrowError(
-            `R3InjectorError[ServiceTwo]: \n` +
-            `  NullInjectorError: No provider for ServiceTwo!`);
+    expect(() => injector.get(ServiceTwo)).toThrowError(
+      'NG0201: No provider found for `ServiceTwo`. ' +
+        `Find more at ${ERROR_DETAILS_PAGE_BASE_URL}/NG0201`,
+    );
   });
 
   it('should throw with the full path when no provider', () => {
     const injector = createInjector(ModuleWithMissingDep);
-    expect(() => injector.get(ServiceWithMissingDep))
-        .toThrowError(
-            `R3InjectorError(ModuleWithMissingDep)[ServiceWithMissingDep -> Service]: \n` +
-            `  NullInjectorError: No provider for Service!`);
+    expect(() => injector.get(ServiceWithMissingDep)).toThrowError(
+      'NG0201: No provider found for `Service`. ' +
+        'Source: ModuleWithMissingDep. ' +
+        'Path: ServiceWithMissingDep -> Service. ' +
+        `Find more at ${ERROR_DETAILS_PAGE_BASE_URL}/NG0201`,
+    );
   });
 
   it('injects a service with dependencies', () => {
     const instance = injector.get(ServiceWithDep);
-    expect(instance instanceof ServiceWithDep);
+    expect(instance instanceof ServiceWithDep).toBeTrue();
     expect(instance.service).toBe(injector.get(Service));
   });
 
   it('injects a service with optional dependencies', () => {
     const instance = injector.get(ServiceWithOptionalDep);
-    expect(instance instanceof ServiceWithOptionalDep);
+    expect(instance instanceof ServiceWithOptionalDep).toBeTrue();
     expect(instance.service).toBe(null);
   });
 
   it('injects a service with dependencies on multi-providers', () => {
     const instance = injector.get(ServiceWithMultiDep);
-    expect(instance instanceof ServiceWithMultiDep);
+    expect(instance instanceof ServiceWithMultiDep).toBeTrue();
     expect(instance.locale).toEqual(['en', 'es']);
   });
 
@@ -348,7 +387,7 @@ describe('InjectorDef-based createInjector()', () => {
 
   it('injects an injector with dependencies', () => {
     const instance = injector.get(InjectorWithDep);
-    expect(instance instanceof InjectorWithDep);
+    expect(instance instanceof InjectorWithDep).toBeTrue();
     expect(instance.service).toBe(injector.get(Service));
   });
 
@@ -373,14 +412,17 @@ describe('InjectorDef-based createInjector()', () => {
     expect(instance.dep).toBe(injector.get(Service));
   });
 
-  it('allows injecting itself via INJECTOR',
-     () => { expect(injector.get(INJECTOR)).toBe(injector); });
+  it('allows injecting itself via INJECTOR', () => {
+    expect(injector.get(INJECTOR)).toBe(injector);
+  });
 
-  it('allows injecting itself via Injector',
-     () => { expect(injector.get(Injector)).toBe(injector); });
+  it('allows injecting itself via Injector', () => {
+    expect(injector.get(Injector)).toBe(injector);
+  });
 
-  it('allows injecting a deeply imported service',
-     () => { expect(injector.get(DeepService) instanceof DeepService).toBeTruthy(); });
+  it('allows injecting a deeply imported service', () => {
+    expect(injector.get(DeepService) instanceof DeepService).toBeTruthy();
+  });
 
   it('allows injecting a scoped service', () => {
     const instance = injector.get(ScopedService);
@@ -393,8 +435,9 @@ describe('InjectorDef-based createInjector()', () => {
     expect(instance instanceof ChildService).toBe(true);
   });
 
-  it('does not create instances of a service not in scope',
-     () => { expect(injector.get(WrongScopeService, null)).toBeNull(); });
+  it('does not create instances of a service not in scope', () => {
+    expect(injector.get(WrongScopeService, null)).toBeNull();
+  });
 
   it('eagerly instantiates the injectordef types', () => {
     expect(deepModuleCreated).toBe(true, 'DeepModule not instantiated');
@@ -417,13 +460,16 @@ describe('InjectorDef-based createInjector()', () => {
 
   it('does not allow injection after destroy', () => {
     (injector as R3Injector).destroy();
-    expect(() => injector.get(DeepService)).toThrowError('Injector has already been destroyed.');
+    expect(() => injector.get(DeepService)).toThrowError(
+      /NG0205: Injector has already been destroyed./,
+    );
   });
 
   it('does not allow double destroy', () => {
     (injector as R3Injector).destroy();
-    expect(() => (injector as R3Injector).destroy())
-        .toThrowError('Injector has already been destroyed.');
+    expect(() => (injector as R3Injector).destroy()).toThrowError(
+      /NG0205: Injector has already been destroyed./,
+    );
   });
 
   it('should not crash when importing something that has no ɵinj', () => {
@@ -431,23 +477,37 @@ describe('InjectorDef-based createInjector()', () => {
     expect(injector.get(ImportsNotAModule)).toBeDefined();
   });
 
+  it('injects an abstract class', () => {
+    const instance = injector.get(AbstractService);
+    expect(instance instanceof AbstractServiceImpl).toBeTruthy();
+    expect(injector.get(AbstractService)).toBe(instance);
+  });
+
+  it('injects an abstract class in an InjectionToken factory', () => {
+    const instance = injector.get(ABSTRACT_SERVICE_TOKEN_WITH_FACTORY);
+    expect(instance instanceof AbstractServiceImpl).toBeTruthy();
+    expect(injector.get(ABSTRACT_SERVICE_TOKEN_WITH_FACTORY)).toBe(instance);
+  });
+
   describe('error handling', () => {
-    it('throws an error when a token is not found',
-       () => { expect(() => injector.get(ServiceTwo)).toThrow(); });
+    it('throws an error when a token is not found', () => {
+      expect(() => injector.get(ServiceTwo)).toThrow();
+    });
 
-    it('throws an error on circular deps',
-       () => { expect(() => injector.get(CircularA)).toThrow(); });
+    it('throws an error on circular deps', () => {
+      expect(() => injector.get(CircularA)).toThrow();
+    });
 
-    it('should throw when it can\'t resolve all arguments', () => {
+    it("should throw when it can't resolve all arguments", () => {
       class MissingArgumentType {
         constructor(missingType: any) {}
       }
       class ErrorModule {
-        static ɵinj =
-            ɵɵdefineInjector({factory: () => new ErrorModule(), providers: [MissingArgumentType]});
+        static ɵinj = ɵɵdefineInjector({providers: [MissingArgumentType]});
       }
-      expect(() => createInjector(ErrorModule).get(MissingArgumentType))
-          .toThrowError('Can\'t resolve all parameters for MissingArgumentType: (?).');
+      expect(() => createInjector(ErrorModule).get(MissingArgumentType)).toThrowError(
+        /NG0204: Can't resolve all parameters for MissingArgumentType: \(\?\)./,
+      );
     });
   });
 });

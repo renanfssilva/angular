@@ -1,87 +1,104 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {isDevMode} from '../util/is_dev_mode';
-import {InertBodyHelper} from './inert_body';
-import {_sanitizeUrl, sanitizeSrcset} from './url_sanitizer';
+import {XSS_SECURITY_URL} from '../error_details_base_url';
+import {getFirstChild, getNextSibling, getNodeName} from '../util/dom';
+import {TrustedHTML} from '../util/security/trusted_type_defs';
+import {trustedHTMLFromString} from '../util/security/trusted_types';
 
-function tagSet(tags: string): {[k: string]: boolean} {
-  const res: {[k: string]: boolean} = {};
+import {getInertBodyHelper, InertBodyHelper} from './inert_body';
+import {_sanitizeUrl} from './url_sanitizer';
+
+type BooleanRecord = Record<string, boolean>;
+
+function tagSet(tags: string): BooleanRecord {
+  const res: BooleanRecord = Object.create(null);
   for (const t of tags.split(',')) res[t] = true;
   return res;
 }
 
-function merge(...sets: {[k: string]: boolean}[]): {[k: string]: boolean} {
-  const res: {[k: string]: boolean} = {};
+function merge(...sets: BooleanRecord[]): BooleanRecord {
+  const res: BooleanRecord = Object.create(null);
   for (const s of sets) {
     for (const v in s) {
-      if (s.hasOwnProperty(v)) res[v] = true;
+      if (Object.hasOwn(s, v)) res[v] = true;
     }
   }
   return res;
 }
 
 // Good source of info about elements and attributes
-// http://dev.w3.org/html5/spec/Overview.html#semantics
-// http://simon.html5.org/html-elements
+// https://html.spec.whatwg.org/#semantics
+// https://simon.html5.org/html-elements
 
 // Safe Void Elements - HTML5
-// http://dev.w3.org/html5/spec/Overview.html#void-elements
+// https://html.spec.whatwg.org/#void-elements
 const VOID_ELEMENTS = tagSet('area,br,col,hr,img,wbr');
 
 // Elements that you can, intentionally, leave open (and which close themselves)
-// http://dev.w3.org/html5/spec/Overview.html#optional-tags
+// https://html.spec.whatwg.org/#optional-tags
 const OPTIONAL_END_TAG_BLOCK_ELEMENTS = tagSet('colgroup,dd,dt,li,p,tbody,td,tfoot,th,thead,tr');
 const OPTIONAL_END_TAG_INLINE_ELEMENTS = tagSet('rp,rt');
-const OPTIONAL_END_TAG_ELEMENTS =
-    merge(OPTIONAL_END_TAG_INLINE_ELEMENTS, OPTIONAL_END_TAG_BLOCK_ELEMENTS);
+const OPTIONAL_END_TAG_ELEMENTS = merge(
+  OPTIONAL_END_TAG_INLINE_ELEMENTS,
+  OPTIONAL_END_TAG_BLOCK_ELEMENTS,
+);
 
 // Safe Block Elements - HTML5
 const BLOCK_ELEMENTS = merge(
-    OPTIONAL_END_TAG_BLOCK_ELEMENTS,
-    tagSet(
-        'address,article,' +
-        'aside,blockquote,caption,center,del,details,dialog,dir,div,dl,figure,figcaption,footer,h1,h2,h3,h4,h5,' +
-        'h6,header,hgroup,hr,ins,main,map,menu,nav,ol,pre,section,summary,table,ul'));
+  OPTIONAL_END_TAG_BLOCK_ELEMENTS,
+  tagSet(
+    'address,article,' +
+      'aside,blockquote,caption,center,del,details,dialog,dir,div,dl,figure,figcaption,footer,h1,h2,h3,h4,h5,' +
+      'h6,header,hgroup,hr,ins,main,map,menu,nav,ol,pre,section,summary,table,ul',
+  ),
+);
 
 // Inline Elements - HTML5
 const INLINE_ELEMENTS = merge(
-    OPTIONAL_END_TAG_INLINE_ELEMENTS,
-    tagSet(
-        'a,abbr,acronym,audio,b,' +
-        'bdi,bdo,big,br,cite,code,del,dfn,em,font,i,img,ins,kbd,label,map,mark,picture,q,ruby,rp,rt,s,' +
-        'samp,small,source,span,strike,strong,sub,sup,time,track,tt,u,var,video'));
+  OPTIONAL_END_TAG_INLINE_ELEMENTS,
+  tagSet(
+    'a,abbr,acronym,audio,b,' +
+      'bdi,bdo,big,br,cite,code,del,dfn,em,font,i,img,ins,kbd,label,map,mark,picture,q,ruby,rp,rt,s,' +
+      'samp,small,source,span,strike,strong,sub,sup,time,track,tt,u,var,video',
+  ),
+);
 
-export const VALID_ELEMENTS =
-    merge(VOID_ELEMENTS, BLOCK_ELEMENTS, INLINE_ELEMENTS, OPTIONAL_END_TAG_ELEMENTS);
+export const VALID_ELEMENTS: BooleanRecord = merge(
+  VOID_ELEMENTS,
+  BLOCK_ELEMENTS,
+  INLINE_ELEMENTS,
+  OPTIONAL_END_TAG_ELEMENTS,
+);
 
 // Attributes that have href and hence need to be sanitized
-export const URI_ATTRS = tagSet('background,cite,href,itemtype,longdesc,poster,src,xlink:href');
-
-// Attributes that have special href set hence need to be sanitized
-export const SRCSET_ATTRS = tagSet('srcset');
+const URI_ATTRS: BooleanRecord = tagSet(
+  'background,cite,href,itemtype,longdesc,poster,src,xlink:href',
+);
 
 const HTML_ATTRS = tagSet(
-    'abbr,accesskey,align,alt,autoplay,axis,bgcolor,border,cellpadding,cellspacing,class,clear,color,cols,colspan,' +
+  'abbr,accesskey,align,alt,autoplay,axis,bgcolor,border,cellpadding,cellspacing,class,clear,color,cols,colspan,' +
     'compact,controls,coords,datetime,default,dir,download,face,headers,height,hidden,hreflang,hspace,' +
     'ismap,itemscope,itemprop,kind,label,lang,language,loop,media,muted,nohref,nowrap,open,preload,rel,rev,role,rows,rowspan,rules,' +
-    'scope,scrolling,shape,size,sizes,span,srclang,start,summary,tabindex,target,title,translate,type,usemap,' +
-    'valign,value,vspace,width');
+    'scope,scrolling,shape,size,sizes,span,srclang,srcset,start,summary,tabindex,target,title,translate,type,usemap,' +
+    'valign,value,vspace,width',
+);
 
 // Accessibility attributes as per WAI-ARIA 1.1 (W3C Working Draft 14 December 2018)
 const ARIA_ATTRS = tagSet(
-    'aria-activedescendant,aria-atomic,aria-autocomplete,aria-busy,aria-checked,aria-colcount,aria-colindex,' +
+  'aria-activedescendant,aria-atomic,aria-autocomplete,aria-busy,aria-checked,aria-colcount,aria-colindex,' +
     'aria-colspan,aria-controls,aria-current,aria-describedby,aria-details,aria-disabled,aria-dropeffect,' +
     'aria-errormessage,aria-expanded,aria-flowto,aria-grabbed,aria-haspopup,aria-hidden,aria-invalid,' +
     'aria-keyshortcuts,aria-label,aria-labelledby,aria-level,aria-live,aria-modal,aria-multiline,' +
     'aria-multiselectable,aria-orientation,aria-owns,aria-placeholder,aria-posinset,aria-pressed,aria-readonly,' +
     'aria-relevant,aria-required,aria-roledescription,aria-rowcount,aria-rowindex,aria-rowspan,aria-selected,' +
-    'aria-setsize,aria-sort,aria-valuemax,aria-valuemin,aria-valuenow,aria-valuetext');
+    'aria-setsize,aria-sort,aria-valuemax,aria-valuemin,aria-valuenow,aria-valuetext',
+);
 
 // NB: This currently consciously doesn't support SVG. SVG sanitization has had several security
 // issues in the past, so it seems safer to leave it out if possible. If support for binding SVG via
@@ -91,7 +108,7 @@ const ARIA_ATTRS = tagSet(
 // can be sanitized, but they increase security surface area without a legitimate use case, so they
 // are left out here.
 
-export const VALID_ATTRS = merge(URI_ATTRS, SRCSET_ATTRS, HTML_ATTRS, ARIA_ATTRS);
+export const VALID_ATTRS: BooleanRecord = merge(URI_ATTRS, HTML_ATTRS, ARIA_ATTRS);
 
 // Elements whose content should not be traversed/preserved, if the elements themselves are invalid.
 //
@@ -99,6 +116,15 @@ export const VALID_ATTRS = merge(URI_ATTRS, SRCSET_ATTRS, HTML_ATTRS, ARIA_ATTRS
 // `Some content`, but strip `invalid-element` opening/closing tags. For some elements, though, we
 // don't want to preserve the content, if the elements themselves are going to be removed.
 const SKIP_TRAVERSING_CONTENT_IF_INVALID_ELEMENTS = tagSet('script,style,template');
+
+// NOTE: These regexes intentionally use HTML ASCII whitespace `[\t\n\f\r ]` (not `\s`) and `/i`
+// without `/u` (strictly ASCII case-insensitive). Using `\s` would allow non-ASCII whitespace like
+// `rel="x&#160;noopener"` to bypass `noopener` injection, and adding `/u` would fold non-ASCII
+// characters like U+212A (`K`) into `SAFE_TARGET_REGEXP`.
+const SAFE_TARGET_REGEXP = /^_(?:blank|self|parent|top)$/i;
+const OPENER_TOKEN_REGEXP = /(?:^|[\t\n\f\r ])opener(?:$|[\t\n\f\r ])/i;
+const NOOPENER_TOKEN_REGEXP = /(?:^|[\t\n\f\r ])no(?:opener|referrer)(?:$|[\t\n\f\r ])/i;
+const HTML_SPACE_REGEXP = /[\t\n\f\r ]+/;
 
 /**
  * SanitizingHtmlSerializer serializes a DOM fragment, stripping out any unsafe elements and unsafe
@@ -114,35 +140,40 @@ class SanitizingHtmlSerializer {
     // This cannot use a TreeWalker, as it has to run on Angular's various DOM adapters.
     // However this code never accesses properties off of `document` before deleting its contents
     // again, so it shouldn't be vulnerable to DOM clobbering.
-    let current: Node = el.firstChild !;
+    let current: Node = el.firstChild!;
     let traverseContent = true;
+    let parentNodes = [];
     while (current) {
       if (current.nodeType === Node.ELEMENT_NODE) {
         traverseContent = this.startElement(current as Element);
       } else if (current.nodeType === Node.TEXT_NODE) {
-        this.chars(current.nodeValue !);
+        this.chars(current.nodeValue!);
       } else {
         // Strip non-element, non-text nodes.
         this.sanitizedSomething = true;
       }
       if (traverseContent && current.firstChild) {
-        current = current.firstChild !;
+        // Push current node to the parent stack before entering its content.
+        parentNodes.push(current);
+        current = getFirstChild(current)!;
         continue;
       }
       while (current) {
-        // Leaving the element. Walk up and to the right, closing tags as we go.
+        // Leaving the element.
+        // Walk up and to the right, closing tags as we go.
         if (current.nodeType === Node.ELEMENT_NODE) {
           this.endElement(current as Element);
         }
 
-        let next = this.checkClobberedElement(current, current.nextSibling !);
+        let next = getNextSibling(current)!;
 
         if (next) {
           current = next;
           break;
         }
 
-        current = this.checkClobberedElement(current, current.parentNode !);
+        // There was no next sibling, walk up to the parent node (extract it from the stack).
+        current = parentNodes.pop()!;
       }
     }
     return this.buf.join('');
@@ -157,51 +188,82 @@ class SanitizingHtmlSerializer {
    * @return True if the element's contents should be traversed.
    */
   private startElement(element: Element): boolean {
-    const tagName = element.nodeName.toLowerCase();
-    if (!VALID_ELEMENTS.hasOwnProperty(tagName)) {
+    const tagName = getNodeName(element).toLowerCase();
+    if (!Object.hasOwn(VALID_ELEMENTS, tagName)) {
       this.sanitizedSomething = true;
-      return !SKIP_TRAVERSING_CONTENT_IF_INVALID_ELEMENTS.hasOwnProperty(tagName);
+      return !Object.hasOwn(SKIP_TRAVERSING_CONTENT_IF_INVALID_ELEMENTS, tagName);
     }
     this.buf.push('<');
     this.buf.push(tagName);
+    let addNoopener = false;
+    if (tagName === 'a' || tagName === 'area') {
+      // Browsers only apply an implicit `noopener` when `target` is an ASCII
+      // case-insensitive match for `_blank` (while empty, `_self`, `_parent`,
+      // and `_top` do not open a new auxiliary browsing context). Custom target
+      // names (e.g. `target="foo"` or `target=" _blank"`) open a new browsing
+      // context with `window.opener` populated unless `noopener` or `noreferrer`
+      // is explicitly present in `rel`.
+      const target = element.getAttribute('target');
+      if (target && !SAFE_TARGET_REGEXP.test(target)) {
+        addNoopener = true;
+      }
+    }
     const elAttrs = element.attributes;
     for (let i = 0; i < elAttrs.length; i++) {
       const elAttr = elAttrs.item(i);
-      const attrName = elAttr !.name;
+      const attrName = elAttr!.name;
       const lower = attrName.toLowerCase();
-      if (!VALID_ATTRS.hasOwnProperty(lower)) {
+      if (!Object.hasOwn(VALID_ATTRS, lower)) {
         this.sanitizedSomething = true;
         continue;
       }
-      let value = elAttr !.value;
+      let value = elAttr!.value;
       // TODO(martinprobst): Special case image URIs for data:image/...
       if (URI_ATTRS[lower]) value = _sanitizeUrl(value);
-      if (SRCSET_ATTRS[lower]) value = sanitizeSrcset(value);
+      if (lower === 'rel') {
+        const sanitizedRel = this.sanitizeRel(value, addNoopener);
+        addNoopener = false;
+        if (sanitizedRel === null) {
+          continue;
+        }
+        value = sanitizedRel;
+      }
       this.buf.push(' ', attrName, '="', encodeEntities(value), '"');
+    }
+    if (addNoopener) {
+      this.buf.push(' rel="noopener"');
     }
     this.buf.push('>');
     return true;
   }
 
+  private sanitizeRel(value: string, addNoopener: boolean): string | null {
+    const hasOpener = OPENER_TOKEN_REGEXP.test(value);
+    const needsNoopener = addNoopener && !NOOPENER_TOKEN_REGEXP.test(value);
+    if (!hasOpener && !needsNoopener) {
+      return value;
+    }
+    if (hasOpener) {
+      this.sanitizedSomething = true;
+    }
+    const tokens = value.split(HTML_SPACE_REGEXP).filter((t) => t && !OPENER_TOKEN_REGEXP.test(t));
+    if (needsNoopener) {
+      tokens.push('noopener');
+    }
+    return tokens.length === 0 ? null : tokens.join(' ');
+  }
+
   private endElement(current: Element) {
-    const tagName = current.nodeName.toLowerCase();
-    if (VALID_ELEMENTS.hasOwnProperty(tagName) && !VOID_ELEMENTS.hasOwnProperty(tagName)) {
+    const tagName = getNodeName(current).toLowerCase();
+    if (Object.hasOwn(VALID_ELEMENTS, tagName) && !Object.hasOwn(VOID_ELEMENTS, tagName)) {
       this.buf.push('</');
       this.buf.push(tagName);
       this.buf.push('>');
     }
   }
 
-  private chars(chars: string) { this.buf.push(encodeEntities(chars)); }
-
-  checkClobberedElement(node: Node, nextNode: Node): Node {
-    if (nextNode &&
-        (node.compareDocumentPosition(nextNode) &
-         Node.DOCUMENT_POSITION_CONTAINED_BY) === Node.DOCUMENT_POSITION_CONTAINED_BY) {
-      throw new Error(
-          `Failed to sanitize html because the element is clobbered: ${(node as Element).outerHTML}`);
-    }
-    return nextNode;
+  private chars(chars: string) {
+    this.buf.push(encodeEntities(chars));
   }
 }
 
@@ -217,19 +279,18 @@ const NON_ALPHANUMERIC_REGEXP = /([^\#-~ |!])/g;
  * @param value
  */
 function encodeEntities(value: string) {
-  return value.replace(/&/g, '&amp;')
-      .replace(
-          SURROGATE_PAIR_REGEXP,
-          function(match: string) {
-            const hi = match.charCodeAt(0);
-            const low = match.charCodeAt(1);
-            return '&#' + (((hi - 0xD800) * 0x400) + (low - 0xDC00) + 0x10000) + ';';
-          })
-      .replace(
-          NON_ALPHANUMERIC_REGEXP,
-          function(match: string) { return '&#' + match.charCodeAt(0) + ';'; })
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(SURROGATE_PAIR_REGEXP, function (match: string) {
+      const hi = match.charCodeAt(0);
+      const low = match.charCodeAt(1);
+      return '&#' + ((hi - 0xd800) * 0x400 + (low - 0xdc00) + 0x10000) + ';';
+    })
+    .replace(NON_ALPHANUMERIC_REGEXP, function (match: string) {
+      return '&#' + match.charCodeAt(0) + ';';
+    })
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 let inertBodyHelper: InertBodyHelper;
@@ -238,10 +299,10 @@ let inertBodyHelper: InertBodyHelper;
  * Sanitizes the given unsafe, untrusted HTML fragment, and returns HTML text that is safe to add to
  * the DOM in a browser environment.
  */
-export function _sanitizeHtml(defaultDoc: any, unsafeHtmlInput: string): string {
-  let inertBodyElement: HTMLElement|null = null;
+export function _sanitizeHtml(defaultDoc: any, unsafeHtmlInput: string): TrustedHTML | string {
+  let inertBodyElement: HTMLElement | null = null;
   try {
-    inertBodyHelper = inertBodyHelper || new InertBodyHelper(defaultDoc);
+    inertBodyHelper = inertBodyHelper || getInertBodyHelper(defaultDoc);
     // Make sure unsafeHtml is actually a string (TypeScript types are not enforced at runtime).
     let unsafeHtml = unsafeHtmlInput ? String(unsafeHtmlInput) : '';
     inertBodyElement = inertBodyHelper.getInertBodyElement(unsafeHtml);
@@ -258,34 +319,41 @@ export function _sanitizeHtml(defaultDoc: any, unsafeHtmlInput: string): string 
       mXSSAttempts--;
 
       unsafeHtml = parsedHtml;
-      parsedHtml = inertBodyElement !.innerHTML;
+      parsedHtml = inertBodyElement!.innerHTML;
+      // Discard the serialized tree before the next parse allocates another one.
+      clearInertBodyElement(inertBodyElement!);
+      inertBodyElement = null;
       inertBodyElement = inertBodyHelper.getInertBodyElement(unsafeHtml);
     } while (unsafeHtml !== parsedHtml);
 
     const sanitizer = new SanitizingHtmlSerializer();
     const safeHtml = sanitizer.sanitizeChildren(
-        getTemplateContent(inertBodyElement !) as Element || inertBodyElement);
-    if (isDevMode() && sanitizer.sanitizedSomething) {
-      console.warn(
-          'WARNING: sanitizing HTML stripped some content, see http://g.co/ng/security#xss');
+      (getTemplateContent(inertBodyElement!) as Element) || inertBodyElement,
+    );
+    if ((typeof ngDevMode === 'undefined' || ngDevMode) && sanitizer.sanitizedSomething) {
+      console.warn(`WARNING: sanitizing HTML stripped some content, see ${XSS_SECURITY_URL}`);
     }
 
-    return safeHtml;
+    return trustedHTMLFromString(safeHtml);
   } finally {
     // In case anything goes wrong, clear out inertElement to reset the entire DOM structure.
     if (inertBodyElement) {
-      const parent = getTemplateContent(inertBodyElement) || inertBodyElement;
-      while (parent.firstChild) {
-        parent.removeChild(parent.firstChild);
-      }
+      clearInertBodyElement(inertBodyElement);
     }
   }
 }
 
-export function getTemplateContent(el: Node): Node|null {
-  return 'content' in (el as any /** Microsoft/TypeScript#21517 */) && isTemplateElement(el) ?
-      el.content :
-      null;
+function clearInertBodyElement(inertBodyElement: HTMLElement): void {
+  const parent = getTemplateContent(inertBodyElement) || inertBodyElement;
+  while (parent.firstChild) {
+    parent.firstChild.remove();
+  }
+}
+
+export function getTemplateContent(el: Node): Node | null {
+  return 'content' in (el as any) /** Microsoft/TypeScript#21517 */ && isTemplateElement(el)
+    ? el.content
+    : null;
 }
 function isTemplateElement(el: Node): el is HTMLTemplateElement {
   return el.nodeType === Node.ELEMENT_NODE && el.nodeName === 'TEMPLATE';

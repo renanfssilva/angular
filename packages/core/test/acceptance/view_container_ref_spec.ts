@@ -1,103 +1,134 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {CommonModule, DOCUMENT} from '@angular/common';
+import {CommonModule, DOCUMENT, NgTemplateOutlet} from '@angular/common';
 import {computeMsgId} from '@angular/compiler';
-import {Compiler, Component, ComponentFactoryResolver, Directive, DoCheck, ElementRef, EmbeddedViewRef, ErrorHandler, Injector, NO_ERRORS_SCHEMA, NgModule, OnInit, Pipe, PipeTransform, QueryList, RendererFactory2, RendererType2, Sanitizer, TemplateRef, ViewChild, ViewChildren, ViewContainerRef, ɵsetDocument} from '@angular/core';
-import {Input} from '@angular/core/src/metadata';
-import {ngDevModeResetPerfCounters} from '@angular/core/src/util/ng_dev_mode';
-import {TestBed, TestComponentRenderer} from '@angular/core/testing';
 import {clearTranslations, loadTranslations} from '@angular/localize';
-import {By, DomSanitizer, ɵDomRendererFactory2 as DomRendererFactory2} from '@angular/platform-browser';
-import {expect} from '@angular/platform-browser/testing/src/matchers';
-import {ivyEnabled, onlyInIvy} from '@angular/private/testing';
+import {By, DomSanitizer} from '@angular/platform-browser';
+import {expect} from '@angular/private/testing/matchers';
+import {ANIMATION_QUEUE} from '../../src/animation/queue';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Compiler,
+  Component,
+  createComponent,
+  createEnvironmentInjector,
+  Directive,
+  DoCheck,
+  ElementRef,
+  EmbeddedViewRef,
+  EnvironmentInjector,
+  ErrorHandler,
+  forwardRef,
+  inject,
+  InjectionToken,
+  Injector,
+  Input,
+  inputBinding,
+  NgModule,
+  NgModuleRef,
+  NO_ERRORS_SCHEMA,
+  OnDestroy,
+  OnInit,
+  Pipe,
+  PipeTransform,
+  provideZoneChangeDetection,
+  QueryList,
+  Renderer2,
+  RendererFactory2,
+  RendererType2,
+  Sanitizer,
+  signal,
+  TemplateRef,
+  ViewChild,
+  ViewChildren,
+  ViewContainerRef,
+  ɵsetDocument,
+} from '../../src/core';
+import {ComponentFixture, TestBed, TestComponentRenderer} from '../../testing';
 
 describe('ViewContainerRef', () => {
-
   /**
    * Gets the inner HTML of the given element with all HTML comments and Angular internal
    * reflect attributes omitted. This makes HTML comparisons easier and less verbose.
    */
   function getElementHtml(element: Element) {
-    return element.innerHTML.replace(/<!--(\W|\w)*?-->/g, '')
-        .replace(/\sng-reflect-\S*="[^"]*"/g, '');
+    return element.innerHTML
+      .replace(/<!--(\W|\w)*?-->/g, '')
+      .replace(/\sng-reflect-\S*="[^"]*"/g, '');
   }
 
-  beforeEach(() => {
-    TestBed.configureTestingModule({
-      declarations: [
-        StructDir, ViewContainerRefComp, ViewContainerRefApp, DestroyCasesComp, ConstructorDir,
-        ConstructorApp, ConstructorAppWithQueries
-      ]
-    });
-  });
+  /**
+   * Helper method to retrieve the text content of the given element. This method also strips all
+   * leading and trailing whitespace and removes all newlines. This makes element content
+   * comparisons easier and less verbose.
+   */
+  function getElementText(element: Element): string {
+    return element.textContent!.trim().replace(/\r?\n/g, ' ').replace(/ +/g, ' ');
+  }
 
   afterEach(() => clearTranslations());
 
   describe('create', () => {
-
     it('should support view queries inside embedded views created in dir constructors', () => {
       const fixture = TestBed.createComponent(ConstructorApp);
       fixture.detectChanges();
-      expect(fixture.componentInstance.foo).toBeAnInstanceOf(ElementRef);
-      expect(fixture.componentInstance.foo.nativeElement)
-          .toEqual(fixture.debugElement.nativeElement.querySelector('span'));
+      expect(fixture.componentInstance.foo).toBeInstanceOf(ElementRef);
+      expect(fixture.componentInstance.foo.nativeElement).toEqual(
+        fixture.debugElement.nativeElement.querySelector('span'),
+      );
     });
 
-    it('should ensure results in views created in constructors do not appear before template node results',
-       () => {
-         const fixture = TestBed.createComponent(ConstructorAppWithQueries);
-         fixture.detectChanges();
-         expect(fixture.componentInstance.foo).toBeAnInstanceOf(TemplateRef);
-       });
+    it('should ensure results in views created in constructors do not appear before template node results', () => {
+      const fixture = TestBed.createComponent(ConstructorAppWithQueries);
+      fixture.detectChanges();
+      expect(fixture.componentInstance.foo).toBeInstanceOf(TemplateRef);
+    });
 
-    it('should construct proper TNode / DOM tree when embedded views are created in a directive constructor',
-       () => {
-         @Component({
-           selector: 'view-insertion-test-cmpt',
-           template:
-               `<div>before<ng-template constructorDir><span>|middle|</span></ng-template>after</div>`
-         })
-         class ViewInsertionTestCmpt {
-         }
+    it('should construct proper TNode / DOM tree when embedded views are created in a directive constructor', () => {
+      @Component({
+        template: `<div>
+          before<ng-template constructorDir><span>|middle|</span></ng-template
+          >after
+        </div>`,
 
-         TestBed.configureTestingModule({declarations: [ViewInsertionTestCmpt, ConstructorDir]});
+        imports: [forwardRef(() => ConstructorDir)],
+      })
+      class ViewInsertionTestCmpt {}
 
-         const fixture = TestBed.createComponent(ViewInsertionTestCmpt);
-         expect(fixture.nativeElement).toHaveText('before|middle|after');
-       });
+      const fixture = TestBed.createComponent(ViewInsertionTestCmpt);
+      expect(fixture.nativeElement).toHaveText(' before|middle|after ');
+    });
 
     it('should use comment node of host ng-container as insertion marker', () => {
-      @Component({template: 'hello'})
-      class HelloComp {
-      }
-
-      @NgModule({entryComponents: [HelloComp], declarations: [HelloComp]})
-      class HelloCompModule {
-      }
+      @Component({
+        template: 'hello',
+      })
+      class HelloComp {}
 
       @Component({
-        template: `
-          <ng-container vcref></ng-container>
-        `
+        template: ` <ng-container vcref></ng-container> `,
+
+        imports: [forwardRef(() => VCRefDirective)],
       })
       class TestComp {
-        @ViewChild(VCRefDirective, {static: true}) vcRefDir !: VCRefDirective;
+        @ViewChild(VCRefDirective, {static: true}) vcRefDir!: VCRefDirective;
       }
 
-      TestBed.configureTestingModule(
-          {declarations: [TestComp, VCRefDirective], imports: [HelloCompModule]});
       const fixture = TestBed.createComponent(TestComp);
-      const {vcref, cfr, elementRef} = fixture.componentInstance.vcRefDir;
+      const {vcref, elementRef} = fixture.componentInstance.vcRefDir;
       fixture.detectChanges();
 
-      expect(fixture.nativeElement.innerHTML)
-          .toMatch(/<!--(ng-container)?-->/, 'Expected only one comment node to be generated.');
+      expect(fixture.nativeElement.innerHTML).toMatch(
+        /<!--(ng-container)?-->/,
+        'Expected only one comment node to be generated.',
+      );
 
       const testParent = document.createElement('div');
       testParent.appendChild(elementRef.nativeElement);
@@ -108,105 +139,98 @@ describe('ViewContainerRef', () => {
 
       // Add a test component to the view container ref to ensure that
       // the "ng-container" comment was used as marker for the insertion.
-      vcref.createComponent(cfr.resolveComponentFactory(HelloComp));
+      const ref = vcref.createComponent(HelloComp);
       fixture.detectChanges();
 
       expect(testParent.textContent).toBe('hello');
       expect(testParent.childNodes.length).toBe(2);
-
-      // With Ivy, views are inserted before the container comment marker.
-      if (ivyEnabled) {
-        expect(testParent.childNodes[0].nodeType).toBe(Node.ELEMENT_NODE);
-        expect(testParent.childNodes[0].textContent).toBe('hello');
-        expect(testParent.childNodes[1].nodeType).toBe(Node.COMMENT_NODE);
-      } else {
-        expect(testParent.childNodes[0].nodeType).toBe(Node.COMMENT_NODE);
-        expect(testParent.childNodes[1].nodeType).toBe(Node.ELEMENT_NODE);
-        expect(testParent.childNodes[1].textContent).toBe('hello');
-      }
+      expect(testParent.childNodes[0].nodeType).toBe(Node.ELEMENT_NODE);
+      expect(testParent.childNodes[0].textContent).toBe('hello');
+      expect(testParent.childNodes[1].nodeType).toBe(Node.COMMENT_NODE);
+      ref.destroy();
     });
 
     it('should support attribute selectors in dynamically created components', () => {
-      @Component({selector: '[hello]', template: 'Hello'})
-      class HelloComp {
-      }
-
-      @NgModule({entryComponents: [HelloComp], declarations: [HelloComp]})
-      class HelloCompModule {
-      }
+      @Component({
+        selector: '[hello]',
+        template: 'Hello',
+      })
+      class HelloComp {}
 
       @Component({
-        template: `
-          <ng-container #container></ng-container>
-        `
+        template: ` <ng-container #container></ng-container> `,
       })
       class TestComp {
-        @ViewChild('container', {read: ViewContainerRef}) vcRef !: ViewContainerRef;
-
-        constructor(public cfr: ComponentFactoryResolver) {}
+        @ViewChild('container', {read: ViewContainerRef}) vcRef!: ViewContainerRef;
 
         createComponent() {
-          const factory = this.cfr.resolveComponentFactory(HelloComp);
-          this.vcRef.createComponent(factory);
+          return this.vcRef.createComponent(HelloComp);
         }
       }
 
-      TestBed.configureTestingModule({declarations: [TestComp], imports: [HelloCompModule]});
       const fixture = TestBed.createComponent(TestComp);
       fixture.detectChanges();
       expect(fixture.debugElement.nativeElement.innerHTML).not.toContain('Hello');
 
-      fixture.componentInstance.createComponent();
+      const ref = fixture.componentInstance.createComponent();
       fixture.detectChanges();
       expect(fixture.debugElement.nativeElement.innerHTML).toContain('Hello');
+      ref.destroy();
+    });
+
+    it('should view queries in dynamically created components', () => {
+      @Component({
+        template: `<div #foo></div>`,
+      })
+      class DynamicCompWithViewQueries {
+        @ViewChildren('foo') fooList!: QueryList<ElementRef>;
+      }
+
+      @Component({
+        template: ``,
+      })
+      class TestCmp {
+        constructor(readonly vcRf: ViewContainerRef) {}
+      }
+
+      const fixture = TestBed.createComponent(TestCmp);
+      const cmpRef = fixture.componentInstance.vcRf.createComponent(DynamicCompWithViewQueries);
+      fixture.detectChanges();
+
+      expect(cmpRef.instance.fooList.length).toBe(1);
+      expect(cmpRef.instance.fooList.first).toBeInstanceOf(ElementRef);
     });
 
     describe('element namespaces', () => {
       function runTestWithSelectors(svgSelector: string, mathMLSelector: string) {
-        it('should be set correctly for host elements of dynamically created components', () => {
+        it(`should be set correctly for host elements of dynamically created components (${svgSelector})`, () => {
           @Component({
             selector: svgSelector,
             template: '<svg><g></g></svg>',
           })
-          class SvgComp {
-          }
+          class SvgComp {}
 
           @Component({
             selector: mathMLSelector,
             template: '<math><matrix></matrix></math>',
           })
-          class MathMLComp {
-          }
-
-          @NgModule({
-            entryComponents: [SvgComp, MathMLComp],
-            declarations: [SvgComp, MathMLComp],
-            // View Engine doesn't have MathML tags listed in `DomElementSchemaRegistry`, thus
-            // throwing "unknown element" error (':math:matrix' is not a known element). Ignore
-            // these errors by adding `NO_ERRORS_SCHEMA` to this NgModule.
-            schemas: [NO_ERRORS_SCHEMA],
-          })
-          class RootModule {
-          }
+          class MathMLComp {}
 
           @Component({
             template: `
               <ng-container #svg></ng-container>
               <ng-container #mathml></ng-container>
-            `
+            `,
           })
           class TestComp {
-            @ViewChild('svg', {read: ViewContainerRef}) svgVCRef !: ViewContainerRef;
-            @ViewChild('mathml', {read: ViewContainerRef}) mathMLVCRef !: ViewContainerRef;
+            @ViewChild('svg', {read: ViewContainerRef}) svgVCRef!: ViewContainerRef;
+            @ViewChild('mathml', {read: ViewContainerRef}) mathMLVCRef!: ViewContainerRef;
 
-            constructor(public cfr: ComponentFactoryResolver) {}
+            constructor() {}
 
             createDynamicComponents() {
-              const svgFactory = this.cfr.resolveComponentFactory(SvgComp);
-              this.svgVCRef.createComponent(svgFactory);
-
-              const mathMLFactory = this.cfr.resolveComponentFactory(MathMLComp);
-              this.mathMLVCRef.createComponent(mathMLFactory);
+              this.svgVCRef.createComponent(SvgComp);
+              this.mathMLVCRef.createComponent(MathMLComp);
             }
           }
 
@@ -217,15 +241,7 @@ describe('ViewContainerRef', () => {
           }
 
           TestBed.configureTestingModule({
-            declarations: [TestComp],
-            imports: [RootModule],
-            providers: [
-              {provide: DOCUMENT, useFactory: _document, deps: []},
-              // TODO(FW-811): switch back to default server renderer (i.e. remove the line below)
-              // once it starts to support Ivy namespace format (URIs) correctly. For now, use
-              // `DomRenderer` that supports Ivy namespace format.
-              {provide: RendererFactory2, useClass: DomRendererFactory2}
-            ],
+            providers: [{provide: DOCUMENT, useFactory: _document, deps: []}],
           });
           const fixture = TestBed.createComponent(TestComp);
           fixture.detectChanges();
@@ -233,16 +249,12 @@ describe('ViewContainerRef', () => {
           fixture.componentInstance.createDynamicComponents();
           fixture.detectChanges();
 
-          expect(fixture.nativeElement.querySelector('svg').namespaceURI)
-              .toEqual('http://www.w3.org/2000/svg');
-
-          // View Engine doesn't set MathML namespace, since it's not present in the list of
-          // known namespaces here:
-          // https://github.com/angular/angular/blob/master/packages/platform-browser/src/dom/dom_renderer.ts#L14
-          if (ivyEnabled) {
-            expect(fixture.nativeElement.querySelector('math').namespaceURI)
-                .toEqual('http://www.w3.org/1998/MathML/');
-          }
+          expect(fixture.nativeElement.querySelector('svg').namespaceURI).toEqual(
+            'http://www.w3.org/2000/svg',
+          );
+          expect(fixture.nativeElement.querySelector('math').namespaceURI).toEqual(
+            'http://www.w3.org/1998/Math/MathML',
+          );
         });
       }
 
@@ -250,19 +262,526 @@ describe('ViewContainerRef', () => {
 
       // Also test with selector that has element name in uppercase
       runTestWithSelectors('SVG[some-attr]', 'MATH[some-attr]');
+
+      it('should inherit the namespace of the insertion context for dynamic host elements', () => {
+        @Component({
+          selector: 'g[dynamic-group]',
+          template: '<svg:text>SVG content</svg:text>',
+        })
+        class SvgGroupComp {}
+
+        @Component({
+          template: '<svg><ng-container #container></ng-container></svg>',
+        })
+        class TestComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        TestBed.configureTestingModule({imports: [TestComp, SvgGroupComp]});
+        const fixture = TestBed.createComponent(TestComp);
+        fixture.detectChanges();
+
+        const componentRef = fixture.componentInstance.container.createComponent(SvgGroupComp);
+        fixture.detectChanges();
+
+        expect(componentRef.location.nativeElement.namespaceURI).toBe('http://www.w3.org/2000/svg');
+        expect(componentRef.location.nativeElement.tagName.toLowerCase()).toBe('g');
+      });
+
+      it('should use the HTML namespace inside an SVG foreignObject', () => {
+        @Component({
+          selector: 'div[dynamic-html]',
+          template: 'HTML content',
+        })
+        class HtmlComp {}
+
+        @Component({
+          template: `
+            <svg>
+              <foreignObject>
+                <div #container></div>
+              </foreignObject>
+            </svg>
+          `,
+        })
+        class TestComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        TestBed.configureTestingModule({imports: [TestComp, HtmlComp]});
+        const fixture = TestBed.createComponent(TestComp);
+        fixture.detectChanges();
+
+        const componentRef = fixture.componentInstance.container.createComponent(HtmlComp);
+        fixture.detectChanges();
+
+        expect(componentRef.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/1999/xhtml',
+        );
+      });
+
+      it('should use the HTML namespace inside an @if block following an <svg> sibling', async () => {
+        @Component({
+          selector: 'dynamic-html',
+          template: 'HTML content',
+        })
+        class HtmlComp {}
+
+        @Component({
+          template: `
+            <svg></svg>
+            @if (true) {
+              <div #elementAnchor></div>
+              <ng-container #containerAnchor></ng-container>
+            }
+          `,
+        })
+        class TestComp {
+          @ViewChild('elementAnchor', {read: ViewContainerRef}) elementAnchor!: ViewContainerRef;
+          @ViewChild('containerAnchor', {read: ViewContainerRef})
+          containerAnchor!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const fromElement = fixture.componentInstance.elementAnchor.createComponent(HtmlComp);
+        const fromContainer = fixture.componentInstance.containerAnchor.createComponent(HtmlComp);
+        await fixture.whenStable();
+
+        expect(fromElement.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/1999/xhtml',
+        );
+        expect(fromContainer.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/1999/xhtml',
+        );
+      });
+
+      it('should use the HTML namespace for an <ng-template> following an <svg> sibling', async () => {
+        @Component({
+          selector: 'dynamic-html',
+          template: 'HTML content',
+        })
+        class HtmlComp {}
+
+        @Component({
+          template: `
+            <svg></svg>
+            <ng-template #container></ng-template>
+          `,
+        })
+        class TestComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const componentRef = fixture.componentInstance.container.createComponent(HtmlComp);
+        await fixture.whenStable();
+
+        expect(componentRef.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/1999/xhtml',
+        );
+      });
+
+      it('should preserve the SVG namespace inside an @if block within an <svg>', async () => {
+        @Component({
+          selector: 'g[dynamic-group]',
+          template: '<svg:text>SVG content</svg:text>',
+        })
+        class SvgGroupComp {}
+
+        @Component({
+          template: `
+            <svg>
+              @if (true) {
+                <ng-container #container></ng-container>
+              }
+            </svg>
+          `,
+        })
+        class TestComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const componentRef = fixture.componentInstance.container.createComponent(SvgGroupComp);
+        await fixture.whenStable();
+
+        expect(componentRef.location.nativeElement.namespaceURI).toBe('http://www.w3.org/2000/svg');
+      });
+
+      it('should use the HTML namespace for an <ng-container> inside an SVG foreignObject', async () => {
+        @Component({
+          selector: 'div[dynamic-html]',
+          template: 'HTML content',
+        })
+        class HtmlComp {}
+
+        @Component({
+          template: `
+            <svg>
+              <foreignObject>
+                <ng-container #container></ng-container>
+              </foreignObject>
+            </svg>
+          `,
+        })
+        class TestComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const componentRef = fixture.componentInstance.container.createComponent(HtmlComp);
+        await fixture.whenStable();
+
+        expect(componentRef.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/1999/xhtml',
+        );
+      });
+
+      it('should inherit SVG namespace from an SVG component host and HTML from a foreignObject component host', async () => {
+        @Component({
+          selector: 'g[dynamic-child]',
+          template: '',
+        })
+        class DynamicChildComp {}
+
+        @Component({
+          selector: '[inner-host]',
+          template: '<ng-container #container></ng-container>',
+        })
+        class InnerHostComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        @Component({
+          imports: [InnerHostComp],
+          template: `
+            <svg>
+              <g inner-host #svgHost></g>
+              <foreignObject inner-host #foreignHost></foreignObject>
+            </svg>
+          `,
+        })
+        class TestComp {
+          @ViewChild('svgHost') svgHost!: InnerHostComp;
+          @ViewChild('foreignHost') foreignHost!: InnerHostComp;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const svgChild =
+          fixture.componentInstance.svgHost.container.createComponent(DynamicChildComp);
+        const htmlChild =
+          fixture.componentInstance.foreignHost.container.createComponent(DynamicChildComp);
+        await fixture.whenStable();
+
+        expect(svgChild.location.nativeElement.namespaceURI).toBe('http://www.w3.org/2000/svg');
+        expect(htmlChild.location.nativeElement.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
+      });
+
+      it('should resolve namespace based on projection destination', async () => {
+        @Component({
+          selector: 'g[dynamic-child]',
+          template: '',
+        })
+        class DynamicChildComp {}
+
+        @Component({
+          selector: 'svg-wrapper',
+          template: `
+            <svg>
+              <ng-content select="[in-svg]"></ng-content>
+              <foreignObject>
+                <ng-content select="[in-foreign]"></ng-content>
+              </foreignObject>
+            </svg>
+          `,
+        })
+        class SvgWrapperComp {}
+
+        @Component({
+          imports: [SvgWrapperComp],
+          template: `
+            <svg-wrapper>
+              <ng-container in-svg #svgSlot></ng-container>
+              <ng-container in-foreign #foreignSlot></ng-container>
+            </svg-wrapper>
+          `,
+        })
+        class TestComp {
+          @ViewChild('svgSlot', {read: ViewContainerRef}) svgSlot!: ViewContainerRef;
+          @ViewChild('foreignSlot', {read: ViewContainerRef}) foreignSlot!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const svgChild = fixture.componentInstance.svgSlot.createComponent(DynamicChildComp);
+        const htmlChild = fixture.componentInstance.foreignSlot.createComponent(DynamicChildComp);
+        await fixture.whenStable();
+
+        expect(svgChild.location.nativeElement.namespaceURI).toBe('http://www.w3.org/2000/svg');
+        expect(htmlChild.location.nativeElement.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
+      });
+
+      it('should preserve the SVG namespace for nested dynamic SVG components', async () => {
+        @Component({
+          selector: 'circle[dynamic-circle]',
+          template: '',
+        })
+        class SvgCircleComp {}
+
+        @Component({
+          selector: 'g[dynamic-group]',
+          template: '<ng-container #inner></ng-container>',
+        })
+        class SvgGroupComp {
+          @ViewChild('inner', {read: ViewContainerRef}) inner!: ViewContainerRef;
+        }
+
+        @Component({
+          template: '<svg><ng-container #outer></ng-container></svg>',
+        })
+        class TestComp {
+          @ViewChild('outer', {read: ViewContainerRef}) outer!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const groupRef = fixture.componentInstance.outer.createComponent(SvgGroupComp);
+        await fixture.whenStable();
+
+        const circleRef = groupRef.instance.inner.createComponent(SvgCircleComp);
+        await fixture.whenStable();
+
+        expect(groupRef.location.nativeElement.namespaceURI).toBe('http://www.w3.org/2000/svg');
+        expect(circleRef.location.nativeElement.namespaceURI).toBe('http://www.w3.org/2000/svg');
+      });
+
+      it('should preserve the MathML namespace for dynamic host elements', async () => {
+        @Component({
+          selector: 'mrow[dynamic-row]',
+          template: '',
+        })
+        class MathRowComp {}
+
+        @Component({
+          template: '<math><ng-container #container></ng-container></math>',
+        })
+        class TestComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const componentRef = fixture.componentInstance.container.createComponent(MathRowComp);
+        await fixture.whenStable();
+
+        expect(componentRef.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/1998/Math/MathML',
+        );
+      });
+
+      it('should use the namespace of the parent for containers on <svg> and <foreignObject> elements', async () => {
+        @Component({
+          selector: 'g[dynamic-child]',
+          template: '',
+        })
+        class DynamicChildComp {}
+
+        @Component({
+          template: `
+            <svg #svgAnchor>
+              <foreignObject #foreignObjectAnchor></foreignObject>
+            </svg>
+          `,
+        })
+        class TestComp {
+          @ViewChild('svgAnchor', {read: ViewContainerRef}) svgAnchor!: ViewContainerRef;
+          @ViewChild('foreignObjectAnchor', {read: ViewContainerRef})
+          foreignObjectAnchor!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        // Views are inserted next to the element that the container is on, not inside of it.
+        const nextToSvg = fixture.componentInstance.svgAnchor.createComponent(DynamicChildComp);
+        const nextToForeignObject =
+          fixture.componentInstance.foreignObjectAnchor.createComponent(DynamicChildComp);
+        await fixture.whenStable();
+
+        expect(nextToSvg.location.nativeElement.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
+        expect(nextToForeignObject.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/2000/svg',
+        );
+      });
+
+      it('should use the HTML namespace inside an @if block within an SVG foreignObject', async () => {
+        @Component({
+          selector: 'dynamic-html',
+          template: 'HTML content',
+        })
+        class HtmlComp {}
+
+        @Component({
+          template: `
+            <svg>
+              <foreignObject>
+                @if (true) {
+                  <div #container></div>
+                }
+              </foreignObject>
+            </svg>
+          `,
+        })
+        class TestComp {
+          @ViewChild('container', {read: ViewContainerRef}) container!: ViewContainerRef;
+        }
+
+        const fixture = TestBed.createComponent(TestComp);
+        await fixture.whenStable();
+
+        const componentRef = fixture.componentInstance.container.createComponent(HtmlComp);
+        await fixture.whenStable();
+
+        expect(componentRef.location.nativeElement.namespaceURI).toBe(
+          'http://www.w3.org/1999/xhtml',
+        );
+      });
+
+      describe('when a component is created before its container is in the DOM', () => {
+        const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+        const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+
+        @Component({
+          selector: 'g[dynamic-child]',
+          template: '',
+        })
+        class DynamicChildComp {}
+
+        /** Creates a component when it is instantiated, before its view has been inserted. */
+        @Directive({selector: '[eagerComponent]'})
+        class EagerComponentDir {
+          componentRef = inject(ViewContainerRef).createComponent(DynamicChildComp);
+        }
+
+        /** Renders its template when it is instantiated, before its view has been inserted. */
+        @Directive({selector: '[eagerView]'})
+        class EagerViewDir {
+          constructor() {
+            inject(ViewContainerRef).createEmbeddedView(inject(TemplateRef));
+          }
+        }
+
+        @Component({
+          selector: '[wrapper]',
+          template: '<ng-content />',
+        })
+        class WrapperComp {}
+
+        async function getHostNamespace(template: string): Promise<string> {
+          @Component({
+            imports: [EagerComponentDir, EagerViewDir, WrapperComp],
+            template,
+          })
+          class TestComp {
+            @ViewChild(EagerComponentDir) dir!: EagerComponentDir;
+          }
+
+          const fixture = TestBed.createComponent(TestComp);
+          await fixture.whenStable();
+
+          return fixture.componentInstance.dir.componentRef.location.nativeElement.namespaceURI;
+        }
+
+        it('should use the SVG namespace at the root of an @if block within an <svg>', async () => {
+          const template = '<svg>@if (true) {<g eagerComponent></g>}</svg>';
+
+          expect(await getHostNamespace(template)).toBe(SVG_NAMESPACE);
+        });
+
+        it('should use the SVG namespace inside an <ng-container> at the root of an @if block within an <svg>', async () => {
+          const template =
+            '<svg>@if (true) {<ng-container><g eagerComponent></g></ng-container>}</svg>';
+
+          expect(await getHostNamespace(template)).toBe(SVG_NAMESPACE);
+        });
+
+        it('should use the SVG namespace inside nested views that have not been inserted yet', async () => {
+          const template =
+            '<svg>@if (true) {<ng-container *eagerView><g eagerComponent></g></ng-container>}</svg>';
+
+          expect(await getHostNamespace(template)).toBe(SVG_NAMESPACE);
+        });
+
+        it('should use the HTML namespace at the root of an @if block following an <svg> sibling', async () => {
+          const template = '<svg></svg>@if (true) {<div eagerComponent></div>}';
+
+          expect(await getHostNamespace(template)).toBe(HTML_NAMESPACE);
+        });
+
+        it('should use the SVG namespace for the content of an SVG component', async () => {
+          const template = '<svg><g wrapper><g eagerComponent></g></g></svg>';
+
+          expect(await getHostNamespace(template)).toBe(SVG_NAMESPACE);
+        });
+
+        it('should use the HTML namespace for the content of an SVG foreignObject component', async () => {
+          const template =
+            '<svg><foreignObject wrapper><div eagerComponent></div></foreignObject></svg>';
+
+          expect(await getHostNamespace(template)).toBe(HTML_NAMESPACE);
+        });
+
+        it('should use the HTML namespace for content declared in an SVG foreignObject inside an @if block within an <svg>', async () => {
+          // The block is rendered in the SVG namespace, but the element that the content is
+          // declared in is not.
+          const template = `
+            <svg>
+              @if (true) {
+                <foreignObject>
+                  <div wrapper><div eagerComponent></div></div>
+                </foreignObject>
+              }
+            </svg>
+          `;
+
+          expect(await getHostNamespace(template)).toBe(HTML_NAMESPACE);
+        });
+
+        it('should use the SVG namespace for the content of an SVG component inside an @if block', async () => {
+          // The block is rendered in the HTML namespace, but the element that the content is
+          // declared in is not.
+          const template = `
+            @if (true) {
+              <svg>
+                <g wrapper><g eagerComponent></g></g>
+              </svg>
+            }
+          `;
+
+          expect(await getHostNamespace(template)).toBe(SVG_NAMESPACE);
+        });
+      });
     });
 
     it('should apply attributes and classes to host element based on selector', () => {
       @Component({
         selector: '[attr-a=a].class-a:not(.class-b):not([attr-b=b]).class-c[attr-c]',
-        template: 'Hello'
+        template: 'Hello',
       })
-      class HelloComp {
-      }
-
-      @NgModule({entryComponents: [HelloComp], declarations: [HelloComp]})
-      class HelloCompModule {
-      }
+      class HelloComp {}
 
       @Component({
         template: `
@@ -270,29 +789,32 @@ describe('ViewContainerRef', () => {
           <div id="vcr">
             <ng-container #container></ng-container>
           </div>
-        `
+        `,
       })
       class TestComp {
-        @ViewChild('container', {read: ViewContainerRef}) vcRef !: ViewContainerRef;
+        @ViewChild('container', {read: ViewContainerRef}) vcRef!: ViewContainerRef;
 
-        private helloCompFactory = this.cfr.resolveComponentFactory(HelloComp);
-
-        constructor(public cfr: ComponentFactoryResolver, public injector: Injector) {}
+        constructor(
+          public injector: EnvironmentInjector,
+          private elementRef: ElementRef,
+        ) {}
 
         createComponentViaVCRef() {
-          this.vcRef.createComponent(this.helloCompFactory);  //
+          return this.vcRef.createComponent(HelloComp);
         }
 
         createComponentViaFactory() {
-          this.helloCompFactory.create(this.injector, undefined, '#factory');
+          return createComponent(HelloComp, {
+            environmentInjector: this.injector,
+            hostElement: this.elementRef.nativeElement.querySelector('#factory'),
+          });
         }
       }
 
-      TestBed.configureTestingModule({declarations: [TestComp], imports: [HelloCompModule]});
       const fixture = TestBed.createComponent(TestComp);
       fixture.detectChanges();
-      fixture.componentInstance.createComponentViaVCRef();
-      fixture.componentInstance.createComponentViaFactory();
+      const firstRef = fixture.componentInstance.createComponentViaVCRef();
+      const secondRef = fixture.componentInstance.createComponentViaFactory();
       fixture.detectChanges();
 
       // Verify host element for a component created via  `vcRef.createComponent` method
@@ -312,36 +834,15 @@ describe('ViewContainerRef', () => {
       // also passing element selector as an argument
       const factoryHostElement = fixture.nativeElement.querySelector('#factory');
 
-      if (ivyEnabled) {
-        // In Ivy, if selector is passed when component is created, matched host node (found using
-        // this selector) retains all attrs/classes and selector-based attrs/classes should *not* be
-        // added
+      //  Verify original attrs and classes are still present
+      expect(factoryHostElement.classList.contains('class-original')).toBe(true);
+      expect(factoryHostElement.getAttribute('attr-a')).toBe('a-original');
 
-        //  Verify original attrs and classes are still present
-        expect(factoryHostElement.classList.contains('class-original')).toBe(true);
-        expect(factoryHostElement.getAttribute('attr-a')).toBe('a-original');
-
-        // Make sure selector-based attrs and classes were not added to the host element
-        expect(factoryHostElement.classList.contains('class-a')).toBe(false);
-        expect(factoryHostElement.getAttribute('attr-c')).toBe(null);
-
-      } else {
-        // In View Engine, selector-based attrs/classes are *always* added to the host element
-
-        expect(factoryHostElement.classList.contains('class-a')).toBe(true);
-        // `class-b` should not be present, since it's wrapped in `:not()` selector
-        expect(factoryHostElement.classList.contains('class-b')).toBe(false);
-        expect(factoryHostElement.classList.contains('class-c')).toBe(true);
-        // Make sure classes are overridden with ones used in component selector
-        expect(factoryHostElement.classList.contains('class-original')).toBe(false);
-
-        // Note: `attr-a` attr is also present on host element, but we update the value with the
-        // value from component selector (i.e. using `[attr-a=a]`)
-        expect(factoryHostElement.getAttribute('attr-a')).toBe('a');
-        // `attr-b` should not be present, since it's wrapped in `:not()` selector
-        expect(factoryHostElement.getAttribute('attr-b')).toBe(null);
-        expect(factoryHostElement.getAttribute('attr-c')).toBe('');
-      }
+      // Make sure selector-based attrs and classes were not added to the host element
+      expect(factoryHostElement.classList.contains('class-a')).toBe(false);
+      expect(factoryHostElement.getAttribute('attr-c')).toBe(null);
+      firstRef.destroy();
+      secondRef.destroy();
     });
   });
 
@@ -357,7 +858,9 @@ describe('ViewContainerRef', () => {
       // Insert the view again at the same index
       viewContainerRef.insert(ref0, 0);
 
-      expect(() => { fixture.destroy(); }).not.toThrow();
+      expect(() => {
+        fixture.destroy();
+      }).not.toThrow();
 
       expect(fixture.nativeElement.textContent).toEqual('0');
     });
@@ -379,13 +882,7 @@ describe('ViewContainerRef', () => {
       viewContainerRef.insert(ref0, 2);
       fixture.detectChanges();
 
-      // In Ivy, we correctly move the "0" view to index 2. VE
-      // has a bug that duplicates the view, so it's at index 1.
-      if (ivyEnabled) {
-        expect(fixture.nativeElement.textContent).toEqual('120');
-      } else {
-        expect(fixture.nativeElement.textContent).toEqual('102');
-      }
+      expect(fixture.nativeElement.textContent).toEqual('120');
     });
 
     it('should do nothing when a view is re-inserted / moved at the same index', () => {
@@ -405,21 +902,18 @@ describe('ViewContainerRef', () => {
     });
 
     it('should insert a view already inserted into another container', () => {
-
       @Component({
-        selector: 'test-cmpt',
         template: `
           <ng-template #t>content</ng-template>
           before|<ng-template #c1></ng-template>|middle|<ng-template #c2></ng-template>|after
-        `
+        `,
       })
       class TestComponent {
-        @ViewChild('t', {static: true}) t !: TemplateRef<{}>;
-        @ViewChild('c1', {static: true, read: ViewContainerRef}) c1 !: ViewContainerRef;
-        @ViewChild('c2', {static: true, read: ViewContainerRef}) c2 !: ViewContainerRef;
+        @ViewChild('t', {static: true}) t!: TemplateRef<{}>;
+        @ViewChild('c1', {static: true, read: ViewContainerRef}) c1!: ViewContainerRef;
+        @ViewChild('c2', {static: true, read: ViewContainerRef}) c2!: ViewContainerRef;
       }
 
-      TestBed.configureTestingModule({declarations: [TestComponent]});
       const fixture = TestBed.createComponent(TestComponent);
       fixture.detectChanges();
       const cmpt = fixture.componentInstance;
@@ -436,33 +930,88 @@ describe('ViewContainerRef', () => {
       // move the existing embedded view into the c2 container
       cmpt.c2.insert(viewRef);
       expect(native.textContent.trim()).toEqual('before||middle|content|after');
-
-      // VE has a bug where a view moved between containers is not correctly detached from the
-      // previous container. Check https://github.com/angular/angular/issues/20824 for more details.
-      if (ivyEnabled) {
-        expect(cmpt.c1.indexOf(viewRef)).toBe(-1);
-      }
+      expect(cmpt.c1.indexOf(viewRef)).toBe(-1);
       expect(cmpt.c2.indexOf(viewRef)).toBe(0);
+    });
+
+    it('should add embedded views at the right position in the DOM tree (ng-template next to other ng-template)', () => {
+      @Component({
+        template: `before|<ng-template #a>A</ng-template><ng-template #b>B</ng-template>|after`,
+      })
+      class TestCmp {
+        @ViewChild('a', {static: true}) ta!: TemplateRef<{}>;
+        @ViewChild('b', {static: true}) tb!: TemplateRef<{}>;
+        @ViewChild('a', {static: true, read: ViewContainerRef}) ca!: ViewContainerRef;
+        @ViewChild('b', {static: true, read: ViewContainerRef}) cb!: ViewContainerRef;
+      }
+
+      const fixture = TestBed.createComponent(TestCmp);
+      const testCmpInstance = fixture.componentInstance;
+
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toBe('before||after');
+
+      testCmpInstance.cb.createEmbeddedView(testCmpInstance.tb);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toBe('before|B|after');
+
+      testCmpInstance.ca.createEmbeddedView(testCmpInstance.ta);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toBe('before|AB|after');
     });
   });
 
   describe('move', () => {
-    onlyInIvy('Ivy will insert detached views in move')
-        .it('should insert detached views in move()', () => {
-          const fixture = TestBed.createComponent(ViewContainerRefApp);
-          fixture.detectChanges();
+    it('should insert detached views in move()', () => {
+      const fixture = TestBed.createComponent(ViewContainerRefApp);
+      fixture.detectChanges();
 
-          const templates = fixture.componentInstance.vcrComp.templates.toArray();
-          const viewContainerRef = fixture.componentInstance.vcrComp.vcr;
-          const ref0 = viewContainerRef.createEmbeddedView(templates[0]);
-          const ref1 = viewContainerRef.createEmbeddedView(templates[1]);
-          const ref2 = viewContainerRef.createEmbeddedView(templates[2]);
+      const templates = fixture.componentInstance.vcrComp.templates.toArray();
+      const viewContainerRef = fixture.componentInstance.vcrComp.vcr;
+      const ref0 = viewContainerRef.createEmbeddedView(templates[0]);
+      const ref1 = viewContainerRef.createEmbeddedView(templates[1]);
+      const ref2 = viewContainerRef.createEmbeddedView(templates[2]);
 
-          viewContainerRef.detach(0);
-          viewContainerRef.move(ref0, 0);
+      viewContainerRef.detach(0);
+      viewContainerRef.move(ref0, 0);
 
-          expect(fixture.nativeElement.textContent).toEqual('012');
-        });
+      expect(fixture.nativeElement.textContent).toEqual('012');
+    });
+
+    it('should move embedded views and associated DOM nodes without recreating them', () => {
+      const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
+      fixture.detectChanges();
+
+      vcRefDir.createView('A');
+      vcRefDir.createView('B');
+      vcRefDir.createView('C');
+
+      fixture.detectChanges();
+      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>ABC');
+
+      // The DOM is manually modified here to ensure that the text node is actually moved
+      fixture.nativeElement.childNodes[2].nodeValue = '**A**';
+      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>**A**BC');
+
+      let viewRef = vcRefDir.vcref.get(0);
+      vcRefDir.vcref.move(viewRef!, 2);
+      fixture.detectChanges();
+      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>BC**A**');
+
+      vcRefDir.vcref.move(viewRef!, 0);
+      fixture.detectChanges();
+      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>**A**BC');
+
+      vcRefDir.vcref.move(viewRef!, 1);
+      fixture.detectChanges();
+      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>B**A**C');
+
+      expect(() => vcRefDir.vcref.move(viewRef!, -1)).toThrow();
+      expect(() => vcRefDir.vcref.move(viewRef!, 42)).toThrow();
+    });
   });
 
   it('should not throw when calling remove() on an empty container', () => {
@@ -488,7 +1037,7 @@ describe('ViewContainerRef', () => {
   describe('destroy should clean the DOM in all cases:', () => {
     function executeTest(template: string) {
       TestBed.overrideTemplate(DestroyCasesComp, template).configureTestingModule({
-        schemas: [NO_ERRORS_SCHEMA]
+        schemas: [NO_ERRORS_SCHEMA],
       });
 
       const fixture = TestBed.createComponent(DestroyCasesComp);
@@ -497,11 +1046,11 @@ describe('ViewContainerRef', () => {
 
       const structDirs = fixture.componentInstance.structDirs.toArray();
 
-      structDirs.forEach(structDir => structDir.create());
+      structDirs.forEach((structDir) => structDir.create());
       fixture.detectChanges();
       expect(fixture.nativeElement).toHaveText('Foo');
 
-      structDirs.forEach(structDir => structDir.destroy());
+      structDirs.forEach((structDir) => structDir.destroy());
       fixture.detectChanges();
       expect(fixture.nativeElement.innerHTML).toEqual(initial);
     }
@@ -583,15 +1132,14 @@ describe('ViewContainerRef', () => {
       </ng-template>`);
     });
 
-    onlyInIvy('Ivy i18n logic')
-        .it('when ViewContainerRef is on an element inside a ng-container with i18n', () => {
-          loadTranslations({
-            [computeMsgId('Bar')]: 'o',
-            [computeMsgId(
-                '{$START_TAG_BEFORE}{$CLOSE_TAG_BEFORE}{$START_TAG_DIV}{$START_TAG_INSIDE}{$CLOSE_TAG_INSIDE}{$CLOSE_TAG_DIV}{$START_TAG_AFTER}{$CLOSE_TAG_AFTER}')]:
-                'F{$START_TAG_DIV}{$CLOSE_TAG_DIV}o',
-          });
-          executeTest(`
+    it('when ViewContainerRef is on an element inside a ng-container with i18n', () => {
+      loadTranslations({
+        [computeMsgId('Bar')]: 'o',
+        [computeMsgId(
+          '{$START_TAG_BEFORE}{$CLOSE_TAG_BEFORE}{$START_TAG_DIV}{$START_TAG_INSIDE}{$CLOSE_TAG_INSIDE}{$CLOSE_TAG_DIV}{$START_TAG_AFTER}{$CLOSE_TAG_AFTER}',
+        )]: 'F{$START_TAG_DIV}{$CLOSE_TAG_DIV}o',
+      });
+      executeTest(`
       <ng-template #foo>
         <span i18n>Bar</span>
       </ng-template>
@@ -607,18 +1155,17 @@ describe('ViewContainerRef', () => {
         </ng-container>
         <after></after>
       </ng-template>`);
-        });
+    });
 
-    onlyInIvy('Ivy i18n logic')
-        .it('when ViewContainerRef is on an element, and i18n is on the parent ViewContainerRef', () => {
-          loadTranslations({
-            [computeMsgId(
-                '{$START_TAG_BEFORE}{$CLOSE_TAG_BEFORE}{$START_TAG_DIV}{$START_TAG_IN}{$CLOSE_TAG_IN}{$CLOSE_TAG_DIV}{$START_TAG_AFTER}{$CLOSE_TAG_AFTER}')]:
-                '{$START_TAG_DIV}{$CLOSE_TAG_DIV}{$START_TAG_BEFORE}oo{$CLOSE_TAG_BEFORE}',
-            [computeMsgId('{VAR_SELECT, select, other {|{INTERPOLATION}|}}')]:
-                '{VAR_SELECT, select, other {|{INTERPOLATION}|}}',
-          });
-          executeTest(`
+    it('when ViewContainerRef is on an element, and i18n is on the parent ViewContainerRef', () => {
+      loadTranslations({
+        [computeMsgId(
+          '{$START_TAG_BEFORE}{$CLOSE_TAG_BEFORE}{$START_TAG_DIV}{$START_TAG_IN}{$CLOSE_TAG_IN}{$CLOSE_TAG_DIV}{$START_TAG_AFTER}{$CLOSE_TAG_AFTER}',
+        )]: '{$START_TAG_DIV}{$CLOSE_TAG_DIV}{$START_TAG_BEFORE}oo{$CLOSE_TAG_BEFORE}',
+        [computeMsgId('{VAR_SELECT, select, other {|{INTERPOLATION}|}}')]:
+          '{VAR_SELECT, select, other {|{INTERPOLATION}|}}',
+      });
+      executeTest(`
       <ng-template #foo>
         <span>F</span>
       </ng-template>
@@ -630,15 +1177,15 @@ describe('ViewContainerRef', () => {
         </div>
         <after></after>
       </ng-template>`);
-        });
+    });
   });
 
   describe('length', () => {
     it('should return the number of embedded views', () => {
-      TestBed.configureTestingModule({declarations: [EmbeddedViewInsertionComp, VCRefDirective]});
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       expect(vcRefDir.vcref.length).toEqual(0);
@@ -660,15 +1207,11 @@ describe('ViewContainerRef', () => {
   });
 
   describe('get and indexOf', () => {
-
-    beforeEach(() => {
-      TestBed.configureTestingModule({declarations: [EmbeddedViewInsertionComp, VCRefDirective]});
-    });
-
     it('should retrieve a ViewRef from its index, and vice versa', () => {
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       vcRefDir.createView('A');
@@ -677,19 +1220,20 @@ describe('ViewContainerRef', () => {
       fixture.detectChanges();
 
       let viewRef = vcRefDir.vcref.get(0);
-      expect(vcRefDir.vcref.indexOf(viewRef !)).toEqual(0);
+      expect(vcRefDir.vcref.indexOf(viewRef!)).toEqual(0);
 
       viewRef = vcRefDir.vcref.get(1);
-      expect(vcRefDir.vcref.indexOf(viewRef !)).toEqual(1);
+      expect(vcRefDir.vcref.indexOf(viewRef!)).toEqual(1);
 
       viewRef = vcRefDir.vcref.get(2);
-      expect(vcRefDir.vcref.indexOf(viewRef !)).toEqual(2);
+      expect(vcRefDir.vcref.indexOf(viewRef!)).toEqual(2);
     });
 
     it('should handle out of bounds cases', () => {
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       vcRefDir.createView('A');
@@ -700,7 +1244,7 @@ describe('ViewContainerRef', () => {
 
       const viewRef = vcRefDir.vcref.get(0);
       vcRefDir.vcref.remove(0);
-      expect(vcRefDir.vcref.indexOf(viewRef !)).toEqual(-1);
+      expect(vcRefDir.vcref.indexOf(viewRef!)).toEqual(-1);
     });
 
     it('should return -1 as indexOf when no views were inserted', () => {
@@ -722,57 +1266,20 @@ describe('ViewContainerRef', () => {
     });
   });
 
-  describe('move', () => {
-    it('should move embedded views and associated DOM nodes without recreating them', () => {
-      TestBed.configureTestingModule({declarations: [EmbeddedViewInsertionComp, VCRefDirective]});
-      const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
-      fixture.detectChanges();
-
-      vcRefDir.createView('A');
-      vcRefDir.createView('B');
-      vcRefDir.createView('C');
-
-      fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>ABC');
-
-      // The DOM is manually modified here to ensure that the text node is actually moved
-      fixture.nativeElement.childNodes[2].nodeValue = '**A**';
-      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>**A**BC');
-
-      let viewRef = vcRefDir.vcref.get(0);
-      vcRefDir.vcref.move(viewRef !, 2);
-      fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>BC**A**');
-
-      vcRefDir.vcref.move(viewRef !, 0);
-      fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>**A**BC');
-
-      vcRefDir.vcref.move(viewRef !, 1);
-      fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>B**A**C');
-
-      // Invalid indices when detaching throws an exception in Ivy: FW-1330.
-      ivyEnabled && expect(() => vcRefDir.vcref.move(viewRef !, -1)).toThrow();
-      ivyEnabled && expect(() => vcRefDir.vcref.move(viewRef !, 42)).toThrow();
-    });
-  });
-
-  describe('getters', () => {
+  describe('getters for the anchor node', () => {
     it('should work on templates', () => {
       @Component({
         template: `
-          <ng-template vcref let-name>{{name}}</ng-template>
+          <ng-template vcref let-name>{{ name }}</ng-template>
           <footer></footer>
-        `
+        `,
+
+        imports: [forwardRef(() => VCRefDirective)],
       })
       class TestComponent {
-        @ViewChild(VCRefDirective, {static: true}) vcRefDir !: VCRefDirective;
+        @ViewChild(VCRefDirective, {static: true}) vcRefDir!: VCRefDirective;
       }
 
-      TestBed.configureTestingModule({declarations: [VCRefDirective, TestComponent]});
       const fixture = TestBed.createComponent(TestComponent);
       const {vcRefDir} = fixture.componentInstance;
       fixture.detectChanges();
@@ -780,28 +1287,73 @@ describe('ViewContainerRef', () => {
       expect(vcRefDir.vcref.element.nativeElement.nodeType).toBe(Node.COMMENT_NODE);
       // In Ivy, the comment for the view container ref has text that implies
       // that the comment is a placeholder for a container.
-      ivyEnabled && expect(vcRefDir.vcref.element.nativeElement.textContent).toEqual('container');
+      expect(vcRefDir.vcref.element.nativeElement.textContent).toEqual('container');
 
-      expect(vcRefDir.vcref.injector.get(ElementRef).nativeElement.textContent);
-      expect(getElementHtml(vcRefDir.vcref.parentInjector.get(ElementRef).nativeElement))
-          .toBe('<footer></footer>');
+      expect(vcRefDir.vcref.injector.get(ElementRef).nativeElement.textContent).toEqual(
+        'container',
+      );
+      expect(getElementHtml(vcRefDir.vcref.parentInjector.get(ElementRef).nativeElement)).toBe(
+        '<footer></footer>',
+      );
+    });
+
+    it('should work on elements', () => {
+      @Component({
+        template: `
+          <header vcref></header>
+          <footer></footer>
+        `,
+
+        imports: [forwardRef(() => VCRefDirective)],
+      })
+      class TestComponent {
+        @ViewChild(VCRefDirective, {static: true}) vcRefDir!: VCRefDirective;
+      }
+
+      const fixture = TestBed.createComponent(TestComponent);
+      fixture.detectChanges();
+      const vcref = fixture.componentInstance.vcRefDir.vcref;
+
+      expect(vcref.element.nativeElement.tagName.toLowerCase()).toEqual('header');
+      expect(vcref.injector.get(ElementRef).nativeElement.tagName.toLowerCase()).toEqual('header');
+    });
+
+    it('should work on components', () => {
+      @Component({
+        selector: 'header-cmp',
+        template: ``,
+      })
+      class HeaderCmp {}
+
+      @Component({
+        template: `
+          <header-cmp vcref></header-cmp>
+          <footer></footer>
+        `,
+
+        imports: [HeaderCmp, forwardRef(() => VCRefDirective)],
+      })
+      class TestComponent {
+        @ViewChild(VCRefDirective, {static: true}) vcRefDir!: VCRefDirective;
+      }
+
+      const fixture = TestBed.createComponent(TestComponent);
+      fixture.detectChanges();
+      const vcref = fixture.componentInstance.vcRefDir.vcref;
+
+      expect(vcref.element.nativeElement.tagName.toLowerCase()).toEqual('header-cmp');
+      expect(vcref.injector.get(ElementRef).nativeElement.tagName.toLowerCase()).toEqual(
+        'header-cmp',
+      );
     });
   });
 
   describe('detach', () => {
-
-    beforeEach(() => {
-      TestBed.configureTestingModule({declarations: [EmbeddedViewInsertionComp, VCRefDirective]});
-
-      // Tests depend on perf counters when running with Ivy. In order to have
-      // clean perf counters at the beginning of a test, we reset those here.
-      ivyEnabled && ngDevModeResetPerfCounters();
-    });
-
     it('should detach the right embedded view when an index is specified', () => {
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       const viewA = vcRefDir.createView('A');
@@ -822,16 +1374,15 @@ describe('ViewContainerRef', () => {
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>BCE');
       expect(viewA.destroyed).toBeFalsy();
 
-      // Invalid indices when detaching throws an exception in Ivy: FW-1330.
-      ivyEnabled && expect(() => vcRefDir.vcref.detach(-1)).toThrow();
-      ivyEnabled && expect(() => vcRefDir.vcref.detach(42)).toThrow();
-      ivyEnabled && expect(ngDevMode !.rendererDestroyNode).toBe(0);
+      expect(() => vcRefDir.vcref.detach(-1)).toThrow();
+      expect(() => vcRefDir.vcref.detach(42)).toThrow();
     });
 
     it('should detach the last embedded view when no index is specified', () => {
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       vcRefDir.createView('A');
@@ -846,32 +1397,49 @@ describe('ViewContainerRef', () => {
       fixture.detectChanges();
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>ABCD');
       expect(viewE.destroyed).toBeFalsy();
-      ivyEnabled && expect(ngDevMode !.rendererDestroyNode).toBe(0);
+    });
+
+    it('should not throw when destroying a detached component view', () => {
+      @Component({})
+      class DynamicCmp {}
+
+      @Component({})
+      class TestCmp {
+        constructor(public vcRef: ViewContainerRef) {}
+      }
+
+      const fixture = TestBed.createComponent(TestCmp);
+      fixture.detectChanges();
+
+      const vcRef = fixture.componentInstance.vcRef;
+      const cmpRef = vcRef.createComponent(DynamicCmp);
+      fixture.detectChanges();
+
+      vcRef.detach(vcRef.indexOf(cmpRef.hostView));
+
+      expect(() => {
+        cmpRef.destroy();
+      }).not.toThrow();
     });
   });
 
   describe('remove', () => {
     beforeEach(() => {
-      TestBed.configureTestingModule({declarations: [EmbeddedViewInsertionComp, VCRefDirective]});
-
       const _origRendererFactory = TestBed.inject(RendererFactory2);
       const _origCreateRenderer = _origRendererFactory.createRenderer;
 
-      _origRendererFactory.createRenderer = function(element: any, type: RendererType2|null) {
+      _origRendererFactory.createRenderer = function (element: any, type: RendererType2 | null) {
         const renderer = _origCreateRenderer.call(_origRendererFactory, element, type);
         renderer.destroyNode = () => {};
         return renderer;
       };
-
-      // Tests depend on perf counters when running with Ivy. In order to have
-      // clean perf counters at the beginning of a test, we reset those here.
-      ivyEnabled && ngDevModeResetPerfCounters();
     });
 
     it('should remove the right embedded view when an index is specified', () => {
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       const viewA = vcRefDir.createView('A');
@@ -892,16 +1460,15 @@ describe('ViewContainerRef', () => {
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>BCE');
       expect(viewA.destroyed).toBeTruthy();
 
-      // Invalid indices when detaching throws an exception in Ivy: FW-1330.
-      ivyEnabled && expect(() => vcRefDir.vcref.remove(-1)).toThrow();
-      ivyEnabled && expect(() => vcRefDir.vcref.remove(42)).toThrow();
-      ivyEnabled && expect(ngDevMode !.rendererDestroyNode).toBe(2);
+      expect(() => vcRefDir.vcref.remove(-1)).toThrow();
+      expect(() => vcRefDir.vcref.remove(42)).toThrow();
     });
 
     it('should remove the last embedded view when no index is specified', () => {
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       vcRefDir.createView('A');
@@ -916,13 +1483,13 @@ describe('ViewContainerRef', () => {
       fixture.detectChanges();
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>ABCD');
       expect(viewE.destroyed).toBeTruthy();
-      ivyEnabled && expect(ngDevMode !.rendererDestroyNode).toBe(1);
     });
 
     it('should throw when trying to insert a removed or destroyed view', () => {
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       const viewA = vcRefDir.createView('A');
@@ -939,134 +1506,200 @@ describe('ViewContainerRef', () => {
     });
   });
 
+  describe('dependant views', () => {
+    it('should not throw when view removes another view upon removal', () => {
+      @Component({
+        template: `
+          <div *ngIf="visible" [template]="parent">I host a template</div>
+          <ng-template #parent>
+            <div [template]="child">I host a child template</div>
+          </ng-template>
+          <ng-template #child> I am child template </ng-template>
+        `,
+
+        imports: [CommonModule, forwardRef(() => TemplateDirective)],
+      })
+      class AppComponent {
+        visible = true;
+
+        constructor(private readonly vcr: ViewContainerRef) {}
+
+        add<C>(template: TemplateRef<C>): EmbeddedViewRef<C> {
+          return this.vcr.createEmbeddedView(template);
+        }
+
+        remove<C>(viewRef: EmbeddedViewRef<C>) {
+          this.vcr.remove(this.vcr.indexOf(viewRef));
+        }
+      }
+
+      @Directive({
+        selector: '[template]',
+      })
+      class TemplateDirective<C> implements OnInit, OnDestroy {
+        @Input() template!: TemplateRef<C>;
+        ref!: EmbeddedViewRef<C>;
+
+        constructor(private readonly host: AppComponent) {}
+
+        ngOnInit() {
+          this.ref = this.host.add(this.template);
+          this.ref.detectChanges();
+        }
+
+        ngOnDestroy() {
+          this.host.remove(this.ref);
+        }
+      }
+
+      const fixture = TestBed.createComponent(AppComponent);
+      fixture.detectChanges();
+      fixture.componentRef.instance.visible = false;
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+    });
+  });
+
   describe('createEmbeddedView (incl. insert)', () => {
     it('should work on elements', () => {
       @Component({
         template: `
-        <ng-template #tplRef let-name>{{name}}</ng-template>
-        <header vcref [tplRef]="tplRef"></header>
-        <footer></footer>
-      `,
-      })
-      class TestComponent {
-      }
+          <ng-template #tplRef let-name>{{ name }}</ng-template>
+          <header vcref [tplRef]="tplRef"></header>
+          <footer></footer>
+        `,
 
-      TestBed.configureTestingModule({declarations: [TestComponent, VCRefDirective]});
+        imports: [forwardRef(() => VCRefDirective)],
+      })
+      class TestComponent {}
 
       const fixture = TestBed.createComponent(TestComponent);
-      const vcRef =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRef = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
 
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header vcref=""></header><footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header vcref=""></header><footer></footer>',
+      );
 
       vcRef.createView('A');
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header vcref=""></header>A<footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header vcref=""></header>A<footer></footer>',
+      );
 
       vcRef.createView('B');
       vcRef.createView('C');
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header vcref=""></header>ABC<footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header vcref=""></header>ABC<footer></footer>',
+      );
 
       vcRef.createView('Y', 0);
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header vcref=""></header>YABC<footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header vcref=""></header>YABC<footer></footer>',
+      );
 
-      // Invalid indices when detaching throws an exception in Ivy: FW-1330.
-      ivyEnabled && expect(() => vcRef.createView('Z', -1)).toThrow();
-      ivyEnabled && expect(() => vcRef.createView('Z', 5)).toThrow();
+      expect(() => vcRef.createView('Z', -1)).toThrow();
+      expect(() => vcRef.createView('Z', 5)).toThrow();
     });
 
     it('should work on components', () => {
-      @Component({selector: 'header-cmp', template: ``})
-      class HeaderComponent {
-      }
+      @Component({
+        selector: 'header-cmp',
+        template: ``,
+      })
+      class HeaderComponent {}
 
       @Component({
         template: `
-          <ng-template #tplRef let-name>{{name}}</ng-template>
+          <ng-template #tplRef let-name>{{ name }}</ng-template>
           <header-cmp vcref [tplRef]="tplRef"></header-cmp>
           <footer></footer>
-          `,
-      })
-      class TestComponent {
-      }
+        `,
 
-      TestBed.configureTestingModule(
-          {declarations: [TestComponent, HeaderComponent, VCRefDirective]});
+        imports: [HeaderComponent, forwardRef(() => VCRefDirective)],
+      })
+      class TestComponent {}
+
       const fixture = TestBed.createComponent(TestComponent);
-      const vcRef =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRef = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header-cmp vcref=""></header-cmp><footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header-cmp vcref=""></header-cmp><footer></footer>',
+      );
 
       vcRef.createView('A');
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header-cmp vcref=""></header-cmp>A<footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header-cmp vcref=""></header-cmp>A<footer></footer>',
+      );
 
       vcRef.createView('B');
       vcRef.createView('C');
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header-cmp vcref=""></header-cmp>ABC<footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header-cmp vcref=""></header-cmp>ABC<footer></footer>',
+      );
 
       vcRef.createView('Y', 0);
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<header-cmp vcref=""></header-cmp>YABC<footer></footer>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<header-cmp vcref=""></header-cmp>YABC<footer></footer>',
+      );
 
-      // Invalid indices when detaching throws an exception in Ivy: FW-1330.
-      ivyEnabled && expect(() => vcRef.createView('Z', -1)).toThrow();
-      ivyEnabled && expect(() => vcRef.createView('Z', 5)).toThrow();
+      expect(() => vcRef.createView('Z', -1)).toThrow();
+      expect(() => vcRef.createView('Z', 5)).toThrow();
     });
 
     it('should work with multiple instances of view container refs', () => {
       @Component({
         template: `
-          <ng-template #tplRef let-name>{{name}}</ng-template>
+          <ng-template #tplRef let-name>{{ name }}</ng-template>
           <div vcref [tplRef]="tplRef"></div>
           <div vcref [tplRef]="tplRef"></div>
         `,
-      })
-      class TestComponent {
-      }
 
-      TestBed.configureTestingModule({declarations: [TestComponent, VCRefDirective]});
+        imports: [forwardRef(() => VCRefDirective)],
+      })
+      class TestComponent {}
+
       const fixture = TestBed.createComponent(TestComponent);
-      const vcRefs = fixture.debugElement.queryAll(By.directive(VCRefDirective))
-                         .map(debugEl => debugEl.injector.get(VCRefDirective));
+      const vcRefs = fixture.debugElement
+        .queryAll(By.directive(VCRefDirective))
+        .map((debugEl) => debugEl.injector.get(VCRefDirective));
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<div vcref=""></div><div vcref=""></div>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<div vcref=""></div><div vcref=""></div>',
+      );
 
       vcRefs[0].createView('A');
       vcRefs[1].createView('B');
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<div vcref=""></div>A<div vcref=""></div>B');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<div vcref=""></div>A<div vcref=""></div>B',
+      );
     });
 
     it('should work on templates', () => {
       @Component({
         template: `
-          <ng-template vcref #tplRef [tplRef]="tplRef" let-name>{{name}}</ng-template>
+          <ng-template vcref #tplRef [tplRef]="tplRef" let-name>{{ name }}</ng-template>
           <footer></footer>
-        `
+        `,
+
+        imports: [forwardRef(() => VCRefDirective)],
       })
       class TestComponent {
-        @ViewChild(VCRefDirective, {static: true}) vcRef !: VCRefDirective;
+        @ViewChild(VCRefDirective, {static: true}) vcRef!: VCRefDirective;
       }
 
-      TestBed.configureTestingModule({declarations: [TestComponent, VCRefDirective]});
       const fixture = TestBed.createComponent(TestComponent);
       fixture.detectChanges();
       const {vcRef} = fixture.componentInstance;
@@ -1085,87 +1718,99 @@ describe('ViewContainerRef', () => {
       vcRef.createView('Y', 0);
       fixture.detectChanges();
       expect(getElementHtml(fixture.nativeElement)).toEqual('YABC<footer></footer>');
-
-      // Invalid indices when detaching throws an exception in Ivy: FW-1330.
-      ivyEnabled && expect(() => vcRef !.createView('Z', -1)).toThrow();
-      ivyEnabled && expect(() => vcRef !.createView('Z', 5)).toThrow();
+      expect(() => vcRef!.createView('Z', -1)).toThrow();
+      expect(() => vcRef!.createView('Z', 5)).toThrow();
     });
 
     it('should apply directives and pipes of the host view to the TemplateRef', () => {
-      @Component({selector: 'child', template: `{{name}}`})
+      @Component({
+        selector: 'child',
+        template: `{{ name }}`,
+      })
       class Child {
-        @Input() name: string|undefined;
+        @Input() name: string | undefined;
       }
 
-      @Pipe({name: 'starPipe'})
+      @Pipe({
+        name: 'starPipe',
+      })
       class StarPipe implements PipeTransform {
-        transform(value: any) { return `**${value}**`; }
+        transform(value: any) {
+          return `**${value}**`;
+        }
       }
 
       @Component({
         template: `
-            <ng-template #foo>
-              <child [name]="'C' | starPipe"></child>
-            </ng-template>
-            <child vcref [tplRef]="foo" [name]="'A' | starPipe"></child>
-            <child [name]="'B' | starPipe"></child>
-          `
+          <ng-template #foo>
+            <child [name]="'C' | starPipe"></child>
+          </ng-template>
+          <child vcref [tplRef]="foo" [name]="'A' | starPipe"></child>
+          <child [name]="'B' | starPipe"></child>
+        `,
+
+        imports: [Child, StarPipe, forwardRef(() => VCRefDirective)],
       })
-      class SomeComponent {
-      }
+      class SomeComponent {}
 
-      TestBed.configureTestingModule(
-          {declarations: [Child, StarPipe, SomeComponent, VCRefDirective]});
       const fixture = TestBed.createComponent(SomeComponent);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
-      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef !);
-      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef !);
+      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef!);
+      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef!);
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<child vcref="">**A**</child><child>**C**</child><child>**C**</child><child>**B**</child>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<child vcref="">**A**</child><child>**C**</child><child>**C**</child><child>**B**</child>',
+      );
     });
-
   });
 
   describe('createComponent', () => {
+    beforeEach(() => {
+      TestBed.configureTestingModule({
+        providers: [provideZoneChangeDetection()],
+      });
+    });
     let templateExecutionCounter = 0;
 
-    beforeEach(() => templateExecutionCounter = 0);
+    beforeEach(() => (templateExecutionCounter = 0));
 
     it('should work without Injector and NgModuleRef', () => {
-      @Component({selector: 'embedded-cmp', template: `foo`})
+      @Component({
+        selector: 'embedded-cmp',
+        template: `foo`,
+
+        imports: [forwardRef(() => VCRefDirective)],
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
       class EmbeddedComponent implements DoCheck, OnInit {
-        ngOnInit() { templateExecutionCounter++; }
+        ngOnInit() {
+          templateExecutionCounter++;
+        }
 
-        ngDoCheck() { templateExecutionCounter++; }
+        ngDoCheck() {
+          templateExecutionCounter++;
+        }
       }
 
-      @NgModule({entryComponents: [EmbeddedComponent], declarations: [EmbeddedComponent]})
-      class EmbeddedComponentModule {
-      }
-
-      TestBed.configureTestingModule({
-        declarations: [EmbeddedViewInsertionComp, VCRefDirective],
-        imports: [EmbeddedComponentModule]
-      });
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>');
       expect(templateExecutionCounter).toEqual(0);
 
-      const componentRef =
-          vcRefDir.vcref.createComponent(vcRefDir.cfr.resolveComponentFactory(EmbeddedComponent));
+      const componentRef = vcRefDir.vcref.createComponent(EmbeddedComponent);
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<p vcref=""></p><embedded-cmp>foo</embedded-cmp>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<p vcref=""></p><embedded-cmp>foo</embedded-cmp>',
+      );
       expect(templateExecutionCounter).toEqual(2);
 
       vcRefDir.vcref.detach(0);
@@ -1175,8 +1820,9 @@ describe('ViewContainerRef', () => {
 
       vcRefDir.vcref.insert(componentRef.hostView);
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<p vcref=""></p><embedded-cmp>foo</embedded-cmp>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<p vcref=""></p><embedded-cmp>foo</embedded-cmp>',
+      );
       expect(templateExecutionCounter).toEqual(3);
     });
 
@@ -1184,23 +1830,23 @@ describe('ViewContainerRef', () => {
       @Component({
         selector: 'embedded-cmp',
         template: `foo`,
+        standalone: false,
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
-      class EmbeddedComponent implements DoCheck,
-          OnInit {
+      class EmbeddedComponent implements DoCheck, OnInit {
         constructor(public s: String) {}
 
-        ngOnInit() { templateExecutionCounter++; }
+        ngOnInit() {
+          templateExecutionCounter++;
+        }
 
-        ngDoCheck() { templateExecutionCounter++; }
-      }
-
-      @NgModule({entryComponents: [EmbeddedComponent], declarations: [EmbeddedComponent]})
-      class EmbeddedComponentModule {
+        ngDoCheck() {
+          templateExecutionCounter++;
+        }
       }
 
       TestBed.configureTestingModule({
-        declarations: [EmbeddedViewInsertionComp, VCRefDirective],
-        imports: [EmbeddedComponentModule]
+        declarations: [EmbeddedComponent],
       });
 
       @NgModule({
@@ -1211,14 +1857,13 @@ describe('ViewContainerRef', () => {
           {provide: Sanitizer, useValue: TestBed.inject(DomSanitizer)},
           {provide: ErrorHandler, useValue: TestBed.inject(ErrorHandler)},
           {provide: RendererFactory2, useValue: TestBed.inject(RendererFactory2)},
-        ]
+          {provide: ANIMATION_QUEUE, useValue: TestBed.inject(ANIMATION_QUEUE)},
+        ],
       })
-      class MyAppModule {
-      }
+      class MyAppModule {}
 
       @NgModule({providers: [{provide: String, useValue: 'some_module'}]})
-      class SomeModule {
-      }
+      class SomeModule {}
 
       // Compile test modules in order to be able to pass the NgModuleRef or the
       // module injector to the ViewContainerRef create component method.
@@ -1229,41 +1874,43 @@ describe('ViewContainerRef', () => {
       const someModuleRef = someModuleFactory.create(null);
 
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>');
       expect(templateExecutionCounter).toEqual(0);
 
-      let componentRef = vcRefDir.vcref.createComponent(
-          vcRefDir.cfr.resolveComponentFactory(EmbeddedComponent), 0, someModuleRef.injector);
+      let componentRef = vcRefDir.vcref.createComponent(EmbeddedComponent, {
+        index: 0,
+        injector: someModuleRef.injector,
+      });
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<p vcref=""></p><embedded-cmp>foo</embedded-cmp>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<p vcref=""></p><embedded-cmp>foo</embedded-cmp>',
+      );
       expect(templateExecutionCounter).toEqual(2);
       expect(componentRef.instance.s).toEqual('some_module');
 
-      componentRef = vcRefDir.vcref.createComponent(
-          vcRefDir.cfr.resolveComponentFactory(EmbeddedComponent), 0, undefined, undefined,
-          appModuleRef);
+      componentRef = vcRefDir.vcref.createComponent(EmbeddedComponent, {
+        index: 0,
+        ngModuleRef: appModuleRef,
+      });
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<p vcref=""></p><embedded-cmp>foo</embedded-cmp><embedded-cmp>foo</embedded-cmp>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<p vcref=""></p><embedded-cmp>foo</embedded-cmp><embedded-cmp>foo</embedded-cmp>',
+      );
       expect(componentRef.instance.s).toEqual('root_module');
       expect(templateExecutionCounter).toEqual(5);
     });
 
     it('should support projectable nodes', () => {
-      TestBed.configureTestingModule({
-        declarations: [EmbeddedViewInsertionComp, VCRefDirective],
-        imports: [EmbeddedComponentWithNgZoneModule]
-      });
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>');
@@ -1274,41 +1921,35 @@ describe('ViewContainerRef', () => {
       myNode.appendChild(myText);
       myNode.appendChild(myText2);
 
-      vcRefDir.vcref.createComponent(
-          vcRefDir.cfr.resolveComponentFactory(EmbeddedComponentWithNgContent), 0, undefined,
-          [[myNode]]);
+      vcRefDir.vcref.createComponent(EmbeddedComponentWithNgContent, {
+        index: 0,
+        projectableNodes: [[myNode]],
+      });
       fixture.detectChanges();
 
-
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<p vcref=""></p><embedded-cmp-with-ngcontent><div>barbaz</div><hr></embedded-cmp-with-ngcontent>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<p vcref=""></p><embedded-cmp-with-ngcontent><div>barbaz</div><hr></embedded-cmp-with-ngcontent>',
+      );
     });
 
     it('should support reprojection of projectable nodes', () => {
       @Component({
         selector: 'reprojector',
-        template:
-            `<embedded-cmp-with-ngcontent><ng-content></ng-content></embedded-cmp-with-ngcontent>`,
-      })
-      class Reprojector {
-      }
+        template: `<embedded-cmp-with-ngcontent
+          ><ng-content></ng-content
+        ></embedded-cmp-with-ngcontent>`,
 
-      @NgModule({
-        exports: [Reprojector, EmbeddedComponentWithNgContent],
-        declarations: [Reprojector, EmbeddedComponentWithNgContent],
-        entryComponents: [Reprojector]
+        imports: [
+          forwardRef(() => EmbeddedComponentWithNgContent),
+          forwardRef(() => VCRefDirective),
+        ],
       })
-      class ReprojectorModule {
-      }
+      class Reprojector {}
 
-      TestBed.configureTestingModule({
-        declarations: [EmbeddedViewInsertionComp, VCRefDirective],
-        imports: [ReprojectorModule]
-      });
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>');
@@ -1319,45 +1960,43 @@ describe('ViewContainerRef', () => {
       myNode.appendChild(myText);
       myNode.appendChild(myText2);
 
-      vcRefDir.vcref.createComponent(
-          vcRefDir.cfr.resolveComponentFactory(Reprojector), 0, undefined, [[myNode]]);
+      vcRefDir.vcref.createComponent(Reprojector, {index: 0, projectableNodes: [[myNode]]});
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<p vcref=""></p><reprojector><embedded-cmp-with-ngcontent><hr><div>barbaz</div></embedded-cmp-with-ngcontent></reprojector>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<p vcref=""></p><reprojector><embedded-cmp-with-ngcontent><hr><div>barbaz</div></embedded-cmp-with-ngcontent></reprojector>',
+      );
     });
 
     it('should support many projectable nodes with many slots', () => {
-      TestBed.configureTestingModule({
-        declarations: [EmbeddedViewInsertionComp, VCRefDirective],
-        imports: [EmbeddedComponentWithNgZoneModule]
-      });
       const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
       expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>');
 
-      vcRefDir.vcref.createComponent(
-          vcRefDir.cfr.resolveComponentFactory(EmbeddedComponentWithNgContent), 0, undefined, [
-            [document.createTextNode('1'), document.createTextNode('2')],
-            [document.createTextNode('3'), document.createTextNode('4')]
-          ]);
+      vcRefDir.vcref.createComponent(EmbeddedComponentWithNgContent, {
+        index: 0,
+        projectableNodes: [
+          [document.createTextNode('1'), document.createTextNode('2')],
+          [document.createTextNode('3'), document.createTextNode('4')],
+        ],
+      });
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<p vcref=""></p><embedded-cmp-with-ngcontent>12<hr>34</embedded-cmp-with-ngcontent>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<p vcref=""></p><embedded-cmp-with-ngcontent>12<hr>34</embedded-cmp-with-ngcontent>',
+      );
     });
 
     it('should not throw when calling destroy() multiple times for a ComponentRef', () => {
-      @Component({template: ''})
-      class App {
-      }
+      @Component({
+        template: '',
+      })
+      class App {}
 
-      TestBed.configureTestingModule({declarations: [App]});
       const fixture = TestBed.createComponent(App);
       fixture.detectChanges();
 
@@ -1371,76 +2010,356 @@ describe('ViewContainerRef', () => {
           <div>Some random content</div>
           <!-- Note that it's important for the test that the <svg> element is last. -->
           <svg></svg>
-        `
+        `,
       })
       class TestComp {
-        constructor(
-            public viewContainerRef: ViewContainerRef,
-            public componentFactoryResolver: ComponentFactoryResolver) {}
+        constructor(public viewContainerRef: ViewContainerRef) {}
       }
 
-      @Component({selector: 'dynamic-comp', template: ''})
-      class DynamicComponent {
-      }
+      @Component({
+        template: '',
+      })
+      class DynamicComponent {}
 
-      @NgModule({declarations: [DynamicComponent], entryComponents: [DynamicComponent]})
-      class DeclaresDynamicComponent {
-      }
-
-      TestBed.configureTestingModule(
-          {imports: [DeclaresDynamicComponent], declarations: [TestComp]});
       const fixture = TestBed.createComponent(TestComp);
 
       // Note: it's important that we **don't** call `fixture.detectChanges` between here and
       // the component being created, because running change detection will reset Ivy's
       // namespace state which will make the test pass.
 
-      const {viewContainerRef, componentFactoryResolver} = fixture.componentInstance;
-      const componentRef = viewContainerRef.createComponent(
-          componentFactoryResolver.resolveComponentFactory(DynamicComponent));
+      const componentRef =
+        fixture.componentInstance.viewContainerRef.createComponent(DynamicComponent);
       const element = componentRef.location.nativeElement;
       expect((element.namespaceURI || '').toLowerCase()).not.toContain('svg');
+      componentRef.destroy();
     });
 
-    it('should be compatible with componentRef generated via TestBed.createComponent in component factory',
-       () => {
-         @Component({
-           selector: 'child',
-           template: `Child Component`,
-         })
-         class Child {
-         }
+    it('should return ComponentRef with ChangeDetectorRef attached to root view', () => {
+      @Component({
+        template: ``,
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class DynamicCmp {
+        doCheckCount = 0;
 
-         @Component({
-           selector: 'comp',
-           template: '<ng-template #ref></ng-template>',
-         })
-         class Comp {
-           @ViewChild('ref', {read: ViewContainerRef, static: true})
-           viewContainerRef?: ViewContainerRef;
+        ngDoCheck() {
+          this.doCheckCount++;
+        }
+      }
 
-           ngOnInit() {
-             const makeComponentFactory = (componentType: any) => ({
-               create: () => TestBed.createComponent(componentType).componentRef,
-             });
-             this.viewContainerRef !.createComponent(makeComponentFactory(Child) as any);
-           }
-         }
+      @Component({
+        template: ``,
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class TestCmp {
+        constructor(public viewContainerRef: ViewContainerRef) {}
+      }
 
-         TestBed.configureTestingModule({declarations: [Comp, Child]});
+      const fixture = TestBed.createComponent(TestCmp);
+      const testCmpInstance = fixture.componentInstance;
+      const dynamicCmpRef = testCmpInstance.viewContainerRef.createComponent(DynamicCmp);
 
-         const fixture = TestBed.createComponent(Comp);
-         fixture.detectChanges();
+      // change detection didn't run at all
+      expect(dynamicCmpRef.instance.doCheckCount).toBe(0);
 
-         expect(fixture.debugElement.nativeElement.innerHTML).toContain('Child Component');
-       });
+      // running change detection on the dynamicCmpRef level
+      dynamicCmpRef.changeDetectorRef.detectChanges();
+      expect(dynamicCmpRef.instance.doCheckCount).toBe(1);
+
+      // running change detection on the TestBed fixture level
+      fixture.changeDetectorRef.detectChanges();
+      expect(dynamicCmpRef.instance.doCheckCount).toBe(2);
+
+      // The injector should retrieve the change detector ref for DynamicComp. As such,
+      // the doCheck hook for DynamicComp should NOT run upon ref.detectChanges().
+      const changeDetector = dynamicCmpRef.injector.get(ChangeDetectorRef);
+      changeDetector.detectChanges();
+      expect(dynamicCmpRef.instance.doCheckCount).toBe(2);
+    });
+
+    describe('createComponent using Type', () => {
+      const TOKEN_A = new InjectionToken('A');
+      const TOKEN_B = new InjectionToken('B');
+
+      @Component({
+        template: `[Child Component A]`,
+        standalone: false,
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class ChildA {}
+
+      @Component({
+        template: `
+          [Child Component B]
+          <ng-content></ng-content>
+          {{ tokenA }}
+          {{ tokenB }}
+        `,
+        standalone: false,
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class ChildB {
+        constructor(
+          private injector: Injector,
+          public renderer: Renderer2,
+        ) {}
+        get tokenA() {
+          return this.injector.get(TOKEN_A);
+        }
+        get tokenB() {
+          return this.injector.get(TOKEN_B);
+        }
+      }
+
+      @Component({
+        template: '',
+        providers: [{provide: TOKEN_B, useValue: '[TokenB - Value]'}],
+        standalone: false,
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class App {
+        constructor(
+          public viewContainerRef: ViewContainerRef,
+          public ngModuleRef: NgModuleRef<unknown>,
+          public injector: Injector,
+        ) {}
+      }
+
+      @NgModule({
+        declarations: [App, ChildA, ChildB],
+        providers: [{provide: TOKEN_A, useValue: '[TokenA - Value]'}],
+      })
+      class AppModule {}
+
+      let fixture!: ComponentFixture<App>;
+      beforeEach(() => {
+        TestBed.configureTestingModule({imports: [AppModule]});
+        fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+      });
+
+      it('should be able to create a component when Type is provided', () => {
+        fixture.componentInstance.viewContainerRef.createComponent(ChildA);
+        expect(fixture.nativeElement.parentNode.textContent).toContain('[Child Component A]');
+      });
+
+      it('should maintain connection with module injector when custom injector is provided', () => {
+        const comp = fixture.componentInstance;
+        const environmentInjector = createEnvironmentInjector(
+          [{provide: TOKEN_B, useValue: '[TokenB - CustomValue]'}],
+          TestBed.inject(EnvironmentInjector),
+        );
+
+        // Use factory-less way of creating a component.
+        comp.viewContainerRef.createComponent(ChildB, {injector: environmentInjector});
+        fixture.detectChanges();
+
+        // Custom injector provides only `TOKEN_B`,
+        // so `TOKEN_A` should be retrieved from the module injector.
+        expect(getElementText(fixture.nativeElement.parentNode)).toContain(
+          '[TokenA - Value] [TokenB - CustomValue]',
+        );
+
+        // Use factory-based API to compare the output with the factory-less one.
+        const factoryBasedChildB = createComponent(ChildB, {environmentInjector});
+        fixture.detectChanges();
+
+        // Custom injector provides only `TOKEN_B`,
+        // so `TOKEN_A` should be retrieved from the module injector
+        expect(getElementText(fixture.nativeElement.parentNode)).toContain(
+          '[TokenA - Value] [TokenB - CustomValue]',
+        );
+      });
+
+      it('should throw if class without @Component decorator is used as Component type', () => {
+        class MyClassWithoutComponentDecorator {}
+        const createComponent = () => {
+          fixture.componentInstance.viewContainerRef.createComponent(
+            MyClassWithoutComponentDecorator,
+          );
+        };
+        expect(createComponent).toThrowError(
+          /Provided Component class doesn't contain Component definition./,
+        );
+      });
+
+      it('should support attaching directives when creating the component', () => {
+        const logs: string[] = [];
+
+        @Directive({
+          selector: '[dir-one]',
+          host: {
+            'class': 'class-1',
+            'attr-one': 'one',
+          },
+        })
+        class Dir1 {
+          constructor() {
+            logs.push('Dir1');
+          }
+        }
+
+        @Directive({
+          selector: 'dir-two',
+          host: {
+            'class': 'class-2',
+            'attr-two': 'two',
+          },
+        })
+        class Dir2 {
+          constructor() {
+            logs.push('Dir2');
+          }
+        }
+
+        @Component({
+          selector: 'host-component',
+          template: '',
+
+          host: {
+            'class': 'host',
+            'attr-three': 'host',
+          },
+
+          imports: [forwardRef(() => VCRefDirective)],
+        })
+        class HostComponent {
+          constructor() {
+            logs.push('HostComponent');
+          }
+        }
+
+        TestBed.resetTestingModule();
+
+        const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
+        const vcRefDir = fixture.debugElement
+          .query(By.directive(VCRefDirective))
+          .injector.get(VCRefDirective);
+        fixture.detectChanges();
+
+        expect(getElementHtml(fixture.nativeElement)).toEqual('<p vcref=""></p>');
+
+        vcRefDir.vcref.createComponent(HostComponent, {
+          index: 0,
+          directives: [Dir1, Dir2],
+        });
+        fixture.detectChanges();
+
+        expect(logs).toEqual(['HostComponent', 'Dir1', 'Dir2']);
+        expect(getElementHtml(fixture.nativeElement)).toEqual(
+          '<p vcref=""></p><host-component attr-three="host" attr-one="one" ' +
+            'attr-two="two" class="host class-1 class-2"></host-component>',
+        );
+      });
+
+      it('should support binding to inputs of a component', () => {
+        let dirInstance!: Dir;
+
+        @Directive({selector: '[dir]'})
+        class Dir {
+          @Input() dirInput = '';
+
+          constructor() {
+            dirInstance = this;
+          }
+        }
+
+        @Component({
+          template: 'Value: {{hostInput}}',
+
+          imports: [forwardRef(() => VCRefDirective)],
+          changeDetection: ChangeDetectionStrategy.Eager,
+        })
+        class HostComponent {
+          @Input() hostInput = '';
+        }
+
+        TestBed.resetTestingModule();
+        TestBed.configureTestingModule({
+          providers: [provideZoneChangeDetection()],
+        });
+        const hostValue = signal('initial');
+        let dirValue = 'initial';
+        const fixture = TestBed.createComponent(EmbeddedViewInsertionComp);
+        const vcRefDir = fixture.debugElement
+          .query(By.directive(VCRefDirective))
+          .injector.get(VCRefDirective);
+        fixture.detectChanges();
+
+        const ref = vcRefDir.vcref.createComponent(HostComponent, {
+          index: 0,
+          bindings: [inputBinding('hostInput', hostValue)],
+          directives: [
+            {
+              type: Dir,
+              bindings: [inputBinding('dirInput', () => dirValue)],
+            },
+          ],
+        });
+        fixture.detectChanges();
+
+        expect(ref.instance.hostInput).toBe('initial');
+        expect(dirInstance.dirInput).toBe('initial');
+        expect(fixture.nativeElement.textContent).toContain('Value: initial');
+
+        hostValue.set('host changed');
+        fixture.detectChanges();
+
+        expect(ref.instance.hostInput).toBe('host changed');
+        expect(dirInstance.dirInput).toBe('initial');
+        expect(fixture.nativeElement.textContent).toContain('Value: host changed');
+
+        dirValue = 'dir changed';
+        fixture.detectChanges();
+        expect(ref.instance.hostInput).toBe('host changed');
+        expect(dirInstance.dirInput).toBe('dir changed');
+        expect(fixture.nativeElement.textContent).toContain('Value: host changed');
+      });
+
+      describe('`options` argument handling', () => {
+        it('should work correctly when an empty object is provided', () => {
+          fixture.componentInstance.viewContainerRef.createComponent(ChildA, {});
+          expect(fixture.nativeElement.parentNode.textContent).toContain('[Child Component A]');
+        });
+
+        it('should take provided `options` arguments into account', () => {
+          const {viewContainerRef, ngModuleRef, injector} = fixture.componentInstance;
+          viewContainerRef.createComponent(ChildA);
+
+          const projectableNode = document.createElement('div');
+          const textNode = document.createTextNode('[Projectable Node]');
+          projectableNode.appendChild(textNode);
+          const projectableNodes = [[projectableNode]];
+
+          // Insert ChildB in front of ChildA (since index = 0)
+          viewContainerRef.createComponent(ChildB, {
+            index: 0,
+            injector,
+            ngModuleRef,
+            projectableNodes,
+          });
+
+          fixture.detectChanges();
+
+          expect(getElementText(fixture.nativeElement.parentNode)).toContain(
+            '[Child Component B] ' +
+              '[Projectable Node] ' +
+              '[TokenA - Value] ' +
+              '[TokenB - Value] ' +
+              '[Child Component A]',
+          );
+        });
+      });
+    });
   });
 
   describe('insertion points and declaration points', () => {
-    @Directive({selector: '[tplDir]'})
+    @Directive({
+      selector: '[tplDir]',
+    })
     class InsertionDir {
       @Input()
-      set tplDir(tpl: TemplateRef<any>|null) {
+      set tplDir(tpl: TemplateRef<any> | null) {
         tpl ? this.vcr.createEmbeddedView(tpl) : this.vcr.clear();
       }
 
@@ -1449,36 +2368,46 @@ describe('ViewContainerRef', () => {
 
     // see running stackblitz example: https://stackblitz.com/edit/angular-w3myy6
     it('should work with a template declared in a different component view from insertion', () => {
-      @Component({selector: 'child', template: `<div [tplDir]="tpl">{{name}}</div>`})
+      @Component({
+        selector: 'child',
+        template: `<div [tplDir]="tpl">{{ name }}</div>`,
+
+        imports: [InsertionDir],
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
       class Child {
-        @Input() tpl: TemplateRef<any>|null = null;
+        @Input() tpl: TemplateRef<any> | null = null;
         name = 'Child';
       }
 
       @Component({
         template: `
           <ng-template #foo>
-            <div>{{name}}</div>
+            <div>{{ name }}</div>
           </ng-template>
 
           <child [tpl]="foo"></child>
-        `
+        `,
+
+        imports: [Child],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
       class Parent {
         name = 'Parent';
       }
 
-      TestBed.configureTestingModule({declarations: [Child, Parent, InsertionDir]});
       const fixture = TestBed.createComponent(Parent);
       const child = fixture.debugElement.query(By.directive(Child)).componentInstance;
       fixture.detectChanges();
 
       // Context should be inherited from the declaration point, not the
       // insertion point, so the template should read 'Parent'.
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(`<child><div>Child</div><div>Parent</div></child>`);
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        `<child><div>Child</div><div>Parent</div></child>`,
+      );
 
       child.tpl = null;
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(getElementHtml(fixture.nativeElement)).toEqual(`<child><div>Child</div></child>`);
     });
@@ -1487,14 +2416,14 @@ describe('ViewContainerRef', () => {
     it('should work with nested for loops with different declaration / insertion points', () => {
       @Component({
         selector: 'loop-comp',
-        template: `
-          <ng-template ngFor [ngForOf]="rows" [ngForTemplate]="tpl">
-          </ng-template>
-        `,
+        template: ` <ng-template ngFor [ngForOf]="rows" [ngForTemplate]="tpl"> </ng-template> `,
+
+        imports: [CommonModule],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
       class LoopComp {
-        @Input() tpl !: TemplateRef<any>;
-        @Input() rows !: any[];
+        @Input() tpl!: TemplateRef<any>;
+        @Input() rows!: any[];
         name = 'Loop';
       }
 
@@ -1502,7 +2431,7 @@ describe('ViewContainerRef', () => {
         template: `
           <ng-template #rowTemplate let-row>
             <ng-template #cellTemplate let-cell>
-              <div>{{cell}} - {{row.value}} - {{name}}</div>
+              <div>{{ cell }} - {{ row.value }} - {{ name }}</div>
             </ng-template>
 
             <loop-comp [tpl]="cellTemplate" [rows]="row.data"></loop-comp>
@@ -1510,47 +2439,183 @@ describe('ViewContainerRef', () => {
 
           <loop-comp [tpl]="rowTemplate" [rows]="rows"></loop-comp>
         `,
+
+        imports: [LoopComp],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
       class Parent {
         name = 'Parent';
-        rows = [{data: ['1', '2'], value: 'one'}, {data: ['3', '4'], value: 'two'}];
+        rows = [
+          {data: ['1', '2'], value: 'one'},
+          {data: ['3', '4'], value: 'two'},
+        ];
       }
 
-      TestBed.configureTestingModule({declarations: [LoopComp, Parent], imports: [CommonModule]});
       const fixture = TestBed.createComponent(Parent);
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<loop-comp>' +
-              '<loop-comp><div>1 - one - Parent</div><div>2 - one - Parent</div></loop-comp>' +
-              '<loop-comp><div>3 - two - Parent</div><div>4 - two - Parent</div></loop-comp>' +
-              '</loop-comp>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<loop-comp>' +
+          '<loop-comp><div>1 - one - Parent</div><div>2 - one - Parent</div></loop-comp>' +
+          '<loop-comp><div>3 - two - Parent</div><div>4 - two - Parent</div></loop-comp>' +
+          '</loop-comp>',
+      );
 
-      fixture.componentInstance.rows =
-          [{data: ['5', '6'], value: 'three'}, {data: ['7'], value: 'four'}];
+      fixture.componentInstance.rows = [
+        {data: ['5', '6'], value: 'three'},
+        {data: ['7'], value: 'four'},
+      ];
       fixture.componentInstance.name = 'New name!';
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<loop-comp>' +
-              '<loop-comp><div>5 - three - New name!</div><div>6 - three - New name!</div></loop-comp>' +
-              '<loop-comp><div>7 - four - New name!</div></loop-comp>' +
-              '</loop-comp>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<loop-comp>' +
+          '<loop-comp><div>5 - three - New name!</div><div>6 - three - New name!</div></loop-comp>' +
+          '<loop-comp><div>7 - four - New name!</div></loop-comp>' +
+          '</loop-comp>',
+      );
     });
 
     it('should insert elements in the proper order when template root is an ng-container', () => {
       @Component({
-        template: `
-          <ng-container *ngFor="let item of items">|{{ item }}|</ng-container>
-        `
+        template: ` <ng-container *ngFor="let item of items">|{{ item }}|</ng-container> `,
+
+        imports: [CommonModule],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
       class App {
         items = ['one', 'two', 'three'];
       }
 
-      TestBed.configureTestingModule({imports: [CommonModule], declarations: [App]});
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
+
+      fixture.componentInstance.items.unshift('zero');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
+
+      fixture.changeDetectorRef.markForCheck();
+      fixture.componentInstance.items.push('four');
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
+
+      fixture.componentInstance.items.splice(3, 0, 'two point five');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe(
+        '|zero||one||two||two point five||three||four|',
+      );
+    });
+
+    it('should insert elements in the proper order when template root is an ng-container and is wrapped by an ng-container', () => {
+      @Component({
+        template: `
+          <ng-container>
+            <ng-container *ngFor="let item of items">|{{ item }}|</ng-container>
+          </ng-container>
+        `,
+
+        imports: [CommonModule],
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class App {
+        items = ['one', 'two', 'three'];
+      }
+
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
+
+      fixture.componentInstance.items.unshift('zero');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
+
+      fixture.componentInstance.items.push('four');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
+
+      fixture.componentInstance.items.splice(3, 0, 'two point five');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe(
+        '|zero||one||two||two point five||three||four|',
+      );
+    });
+
+    it('should insert elements in the proper order when template root is an ng-container and first node is a ng-container', () => {
+      @Component({
+        template: `
+          <ng-container *ngFor="let item of items"
+            ><ng-container>|{{ item }}|</ng-container></ng-container
+          >
+        `,
+
+        imports: [CommonModule],
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class App {
+        items = ['one', 'two', 'three'];
+      }
+
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
+
+      fixture.componentInstance.items.unshift('zero');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
+
+      fixture.componentInstance.items.push('four');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
+
+      fixture.componentInstance.items.splice(3, 0, 'two point five');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toBe(
+        '|zero||one||two||two point five||three||four|',
+      );
+    });
+
+    it('should insert elements in the proper order when template root is an ng-container, wrapped in an ng-container with the root node as an ng-container', () => {
+      @Component({
+        template: `
+          <ng-container>
+            <ng-container *ngFor="let item of items"
+              ><ng-container>|{{ item }}|</ng-container></ng-container
+            >
+          </ng-container>
+        `,
+
+        imports: [CommonModule],
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class App {
+        items = ['one', 'two', 'three'];
+      }
+
+      TestBed.configureTestingModule({
+        providers: [provideZoneChangeDetection()],
+      });
       const fixture = TestBed.createComponent(App);
       fixture.detectChanges();
 
@@ -1569,181 +2634,96 @@ describe('ViewContainerRef', () => {
       fixture.componentInstance.items.splice(3, 0, 'two point five');
       fixture.detectChanges();
 
-      expect(fixture.nativeElement.textContent)
-          .toBe('|zero||one||two||two point five||three||four|');
+      expect(fixture.nativeElement.textContent).toBe(
+        '|zero||one||two||two point five||three||four|',
+      );
     });
 
-    it('should insert elements in the proper order when template root is an ng-container and is wrapped by an ng-container',
-       () => {
-         @Component({
-           template: `
-              <ng-container>
-                <ng-container *ngFor="let item of items">|{{ item }}|</ng-container>
-              </ng-container>
-            `
-         })
-         class App {
-           items = ['one', 'two', 'three'];
-         }
+    it('should insert elements in the proper order when the first child node is an ICU expression', () => {
+      @Component({
+        template: `
+          <ng-container *ngFor="let item of items">{count, select,
+            other {|{{ item }}|}
+          }</ng-container>
+        `,
 
-         TestBed.configureTestingModule({imports: [CommonModule], declarations: [App]});
-         const fixture = TestBed.createComponent(App);
-         fixture.detectChanges();
+        imports: [CommonModule],
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
+      class App {
+        items = ['one', 'two', 'three'];
+      }
 
-         expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
 
-         fixture.componentInstance.items.unshift('zero');
-         fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
 
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
+      fixture.componentInstance.items.unshift('zero');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
 
-         fixture.componentInstance.items.push('four');
-         fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
 
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
+      fixture.componentInstance.items.push('four');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
 
-         fixture.componentInstance.items.splice(3, 0, 'two point five');
-         fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
 
-         expect(fixture.nativeElement.textContent)
-             .toBe('|zero||one||two||two point five||three||four|');
-       });
+      fixture.componentInstance.items.splice(3, 0, 'two point five');
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
 
-    it('should insert elements in the proper order when template root is an ng-container and first node is a ng-container',
-       () => {
-         @Component({
-           template: `
-            <ng-container *ngFor="let item of items"><ng-container>|{{ item }}|</ng-container></ng-container>
-          `
-         })
-         class App {
-           items = ['one', 'two', 'three'];
-         }
-
-         TestBed.configureTestingModule({imports: [CommonModule], declarations: [App]});
-         const fixture = TestBed.createComponent(App);
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
-
-         fixture.componentInstance.items.unshift('zero');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
-
-         fixture.componentInstance.items.push('four');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
-
-         fixture.componentInstance.items.splice(3, 0, 'two point five');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent)
-             .toBe('|zero||one||two||two point five||three||four|');
-       });
-
-    it('should insert elements in the proper order when template root is an ng-container, wrapped in an ng-container with the root node as an ng-container',
-       () => {
-         @Component({
-           template: `
-            <ng-container>
-              <ng-container *ngFor="let item of items"><ng-container>|{{ item }}|</ng-container></ng-container>
-            </ng-container>
-          `
-         })
-         class App {
-           items = ['one', 'two', 'three'];
-         }
-
-         TestBed.configureTestingModule({imports: [CommonModule], declarations: [App]});
-         const fixture = TestBed.createComponent(App);
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
-
-         fixture.componentInstance.items.unshift('zero');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
-
-         fixture.componentInstance.items.push('four');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
-
-         fixture.componentInstance.items.splice(3, 0, 'two point five');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent)
-             .toBe('|zero||one||two||two point five||three||four|');
-       });
-
-    it('should insert elements in the proper order when the first child node is an ICU expression',
-       () => {
-         @Component({
-           template: `
-          <ng-container *ngFor="let item of items">{count, select, other {|{{ item }}|}}</ng-container>
-        `
-         })
-         class App {
-           items = ['one', 'two', 'three'];
-         }
-
-         TestBed.configureTestingModule({imports: [CommonModule], declarations: [App]});
-         const fixture = TestBed.createComponent(App);
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|one||two||three|');
-
-         fixture.componentInstance.items.unshift('zero');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three|');
-
-         fixture.componentInstance.items.push('four');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent).toBe('|zero||one||two||three||four|');
-
-         fixture.componentInstance.items.splice(3, 0, 'two point five');
-         fixture.detectChanges();
-
-         expect(fixture.nativeElement.textContent)
-             .toBe('|zero||one||two||two point five||three||four|');
-       });
+      expect(fixture.nativeElement.textContent).toBe(
+        '|zero||one||two||two point five||three||four|',
+      );
+    });
   });
 
   describe('lifecycle hooks', () => {
-
     // Angular 5 reference: https://stackblitz.com/edit/lifecycle-hooks-vcref
     const log: string[] = [];
 
-    @Component({selector: 'hooks', template: `{{name}}`})
-    class ComponentWithHooks {
-      @Input() name: string|undefined;
-
-      private log(msg: string) { log.push(msg); }
-
-      ngOnChanges() { this.log('onChanges-' + this.name); }
-      ngOnInit() { this.log('onInit-' + this.name); }
-      ngDoCheck() { this.log('doCheck-' + this.name); }
-
-      ngAfterContentInit() { this.log('afterContentInit-' + this.name); }
-      ngAfterContentChecked() { this.log('afterContentChecked-' + this.name); }
-
-      ngAfterViewInit() { this.log('afterViewInit-' + this.name); }
-      ngAfterViewChecked() { this.log('afterViewChecked-' + this.name); }
-
-      ngOnDestroy() { this.log('onDestroy-' + this.name); }
-    }
-
-    @NgModule({
-      declarations: [ComponentWithHooks],
-      exports: [ComponentWithHooks],
-      entryComponents: [ComponentWithHooks]
+    @Component({
+      selector: 'hooks',
+      template: `{{ name }}`,
+      changeDetection: ChangeDetectionStrategy.Eager,
     })
-    class ComponentWithHooksModule {
+    class ComponentWithHooks {
+      @Input() name: string | undefined;
+
+      private log(msg: string) {
+        log.push(msg);
+      }
+
+      ngOnChanges() {
+        this.log('onChanges-' + this.name);
+      }
+      ngOnInit() {
+        this.log('onInit-' + this.name);
+      }
+      ngDoCheck() {
+        this.log('doCheck-' + this.name);
+      }
+
+      ngAfterContentInit() {
+        this.log('afterContentInit-' + this.name);
+      }
+      ngAfterContentChecked() {
+        this.log('afterContentChecked-' + this.name);
+      }
+
+      ngAfterViewInit() {
+        this.log('afterViewInit-' + this.name);
+      }
+      ngAfterViewChecked() {
+        this.log('afterViewChecked-' + this.name);
+      }
+
+      ngOnDestroy() {
+        this.log('onDestroy-' + this.name);
+      }
     }
 
     it('should call all hooks in correct order when creating with createEmbeddedView', () => {
@@ -1754,80 +2734,135 @@ describe('ViewContainerRef', () => {
           </ng-template>
           <hooks vcref [tplRef]="foo" [name]="'A'"></hooks>
           <hooks [name]="'B'"></hooks>
-        `
+        `,
+
+        imports: [ComponentWithHooks, forwardRef(() => VCRefDirective)],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
-      class SomeComponent {
-      }
+      class SomeComponent {}
 
       log.length = 0;
 
-      TestBed.configureTestingModule({
-        declarations: [SomeComponent, ComponentWithHooks, VCRefDirective],
-      });
       const fixture = TestBed.createComponent(SomeComponent);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
 
       fixture.detectChanges();
       expect(log).toEqual([
-        'onChanges-A', 'onInit-A', 'doCheck-A', 'onChanges-B', 'onInit-B', 'doCheck-B',
-        'afterContentInit-A', 'afterContentChecked-A', 'afterContentInit-B',
-        'afterContentChecked-B', 'afterViewInit-A', 'afterViewChecked-A', 'afterViewInit-B',
-        'afterViewChecked-B'
+        'onChanges-A',
+        'onInit-A',
+        'doCheck-A',
+        'onChanges-B',
+        'onInit-B',
+        'doCheck-B',
+        'afterContentInit-A',
+        'afterContentChecked-A',
+        'afterContentInit-B',
+        'afterContentChecked-B',
+        'afterViewInit-A',
+        'afterViewChecked-A',
+        'afterViewInit-B',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'afterContentChecked-A', 'afterContentChecked-B',
-        'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
-      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef !);
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<hooks vcref="">A</hooks><hooks></hooks><hooks>B</hooks>');
+      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef!);
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<hooks vcref="">A</hooks><hooks></hooks><hooks>B</hooks>',
+      );
       expect(log).toEqual([]);
 
       log.length = 0;
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<hooks vcref="">A</hooks><hooks>C</hooks><hooks>B</hooks>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<hooks vcref="">A</hooks><hooks>C</hooks><hooks>B</hooks>',
+      );
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'onChanges-C', 'onInit-C', 'doCheck-C', 'afterContentInit-C',
-        'afterContentChecked-C', 'afterViewInit-C', 'afterViewChecked-C', 'afterContentChecked-A',
-        'afterContentChecked-B', 'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'onChanges-C',
+        'onInit-C',
+        'doCheck-C',
+        'afterContentInit-C',
+        'afterContentChecked-C',
+        'afterViewInit-C',
+        'afterViewChecked-C',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'doCheck-C', 'afterContentChecked-C', 'afterViewChecked-C',
-        'afterContentChecked-A', 'afterContentChecked-B', 'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'doCheck-C',
+        'afterContentChecked-C',
+        'afterViewChecked-C',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
       const viewRef = vcRefDir.vcref.detach(0);
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'afterContentChecked-A', 'afterContentChecked-B',
-        'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
-      vcRefDir.vcref.insert(viewRef !);
+      vcRefDir.vcref.insert(viewRef!);
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'doCheck-C', 'afterContentChecked-C', 'afterViewChecked-C',
-        'afterContentChecked-A', 'afterContentChecked-B', 'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'doCheck-C',
+        'afterContentChecked-C',
+        'afterViewChecked-C',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
       vcRefDir.vcref.remove(0);
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'onDestroy-C', 'doCheck-A', 'doCheck-B', 'afterContentChecked-A', 'afterContentChecked-B',
-        'afterViewChecked-A', 'afterViewChecked-B'
+        'onDestroy-C',
+        'doCheck-A',
+        'doCheck-B',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
     });
 
@@ -1836,113 +2871,169 @@ describe('ViewContainerRef', () => {
         template: `
           <hooks vcref [name]="'A'"></hooks>
           <hooks [name]="'B'"></hooks>
-        `
+        `,
+
+        imports: [ComponentWithHooks, forwardRef(() => VCRefDirective)],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
-      class SomeComponent {
-      }
+      class SomeComponent {}
 
       log.length = 0;
 
-      TestBed.configureTestingModule(
-          {declarations: [SomeComponent, VCRefDirective], imports: [ComponentWithHooksModule]});
       const fixture = TestBed.createComponent(SomeComponent);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
 
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'onChanges-A', 'onInit-A', 'doCheck-A', 'onChanges-B', 'onInit-B', 'doCheck-B',
-        'afterContentInit-A', 'afterContentChecked-A', 'afterContentInit-B',
-        'afterContentChecked-B', 'afterViewInit-A', 'afterViewChecked-A', 'afterViewInit-B',
-        'afterViewChecked-B'
+        'onChanges-A',
+        'onInit-A',
+        'doCheck-A',
+        'onChanges-B',
+        'onInit-B',
+        'doCheck-B',
+        'afterContentInit-A',
+        'afterContentChecked-A',
+        'afterContentInit-B',
+        'afterContentChecked-B',
+        'afterViewInit-A',
+        'afterViewChecked-A',
+        'afterViewInit-B',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'afterContentChecked-A', 'afterContentChecked-B',
-        'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
-      const componentRef =
-          vcRefDir.vcref.createComponent(vcRefDir.cfr.resolveComponentFactory(ComponentWithHooks));
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<hooks vcref="">A</hooks><hooks></hooks><hooks>B</hooks>');
+      const componentRef = vcRefDir.vcref.createComponent(ComponentWithHooks);
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<hooks vcref="">A</hooks><hooks></hooks><hooks>B</hooks>',
+      );
       expect(log).toEqual([]);
 
       componentRef.instance.name = 'D';
+      fixture.changeDetectorRef.markForCheck();
       log.length = 0;
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<hooks vcref="">A</hooks><hooks>D</hooks><hooks>B</hooks>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<hooks vcref="">A</hooks><hooks>D</hooks><hooks>B</hooks>',
+      );
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'onInit-D', 'doCheck-D', 'afterContentInit-D',
-        'afterContentChecked-D', 'afterViewInit-D', 'afterViewChecked-D', 'afterContentChecked-A',
-        'afterContentChecked-B', 'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'onInit-D',
+        'doCheck-D',
+        'afterContentInit-D',
+        'afterContentChecked-D',
+        'afterViewInit-D',
+        'afterViewChecked-D',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'doCheck-D', 'afterContentChecked-D', 'afterViewChecked-D',
-        'afterContentChecked-A', 'afterContentChecked-B', 'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'doCheck-D',
+        'afterContentChecked-D',
+        'afterViewChecked-D',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
       const viewRef = vcRefDir.vcref.detach(0);
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'afterContentChecked-A', 'afterContentChecked-B',
-        'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
-      vcRefDir.vcref.insert(viewRef !);
+      vcRefDir.vcref.insert(viewRef!);
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'doCheck-A', 'doCheck-B', 'doCheck-D', 'afterContentChecked-D', 'afterViewChecked-D',
-        'afterContentChecked-A', 'afterContentChecked-B', 'afterViewChecked-A', 'afterViewChecked-B'
+        'doCheck-A',
+        'doCheck-B',
+        'doCheck-D',
+        'afterContentChecked-D',
+        'afterViewChecked-D',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
 
       log.length = 0;
       vcRefDir.vcref.remove(0);
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
       expect(log).toEqual([
-        'onDestroy-D', 'doCheck-A', 'doCheck-B', 'afterContentChecked-A', 'afterContentChecked-B',
-        'afterViewChecked-A', 'afterViewChecked-B'
+        'onDestroy-D',
+        'doCheck-A',
+        'doCheck-B',
+        'afterContentChecked-A',
+        'afterContentChecked-B',
+        'afterViewChecked-A',
+        'afterViewChecked-B',
       ]);
     });
   });
 
   describe('host bindings', () => {
-
     it('should support host bindings on dynamically created components', () => {
-      @Component(
-          {selector: 'host-bindings', host: {'id': 'attribute', '[title]': 'title'}, template: ``})
+      @Component({
+        selector: 'host-bindings',
+        host: {'id': 'attribute', '[title]': 'title'},
+        template: ``,
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
       class HostBindingCmpt {
         title = 'initial';
       }
 
-      @Component({template: `<ng-template vcref></ng-template>`})
+      @Component({
+        template: `<ng-template vcref></ng-template>`,
+
+        imports: [forwardRef(() => VCRefDirective)],
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
       class TestComponent {
-        @ViewChild(VCRefDirective, {static: true}) vcRefDir !: VCRefDirective;
+        @ViewChild(VCRefDirective, {static: true}) vcRefDir!: VCRefDirective;
       }
 
-      @NgModule({declarations: [HostBindingCmpt], entryComponents: [HostBindingCmpt]})
-      class TestModule {
-      }
-
-      TestBed.configureTestingModule(
-          {declarations: [TestComponent, VCRefDirective], imports: [TestModule]});
       const fixture = TestBed.createComponent(TestComponent);
       const {vcRefDir} = fixture.componentInstance;
 
       fixture.detectChanges();
       expect(getElementHtml(fixture.nativeElement)).toBe('');
 
-      const componentRef =
-          vcRefDir.vcref.createComponent(vcRefDir.cfr.resolveComponentFactory(HostBindingCmpt));
+      const componentRef = vcRefDir.vcref.createComponent(HostBindingCmpt);
       fixture.detectChanges();
 
       expect(fixture.nativeElement.children[0].tagName).toBe('HOST-BINDINGS');
@@ -1950,113 +3041,130 @@ describe('ViewContainerRef', () => {
       expect(fixture.nativeElement.children[0].getAttribute('title')).toBe('initial');
 
       componentRef.instance.title = 'changed';
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
 
       expect(fixture.nativeElement.children[0].tagName).toBe('HOST-BINDINGS');
       expect(fixture.nativeElement.children[0].getAttribute('id')).toBe('attribute');
       expect(fixture.nativeElement.children[0].getAttribute('title')).toBe('changed');
     });
-
   });
 
   describe('projection', () => {
-
+    beforeEach(() => {
+      TestBed.configureTestingModule({
+        providers: [provideZoneChangeDetection()],
+      });
+    });
     it('should project the ViewContainerRef content along its host, in an element', () => {
-      @Component({selector: 'child', template: '<div><ng-content></ng-content></div>'})
-      class Child {
-      }
+      @Component({
+        selector: 'child',
+        template: '<div><ng-content></ng-content></div>',
+      })
+      class Child {}
 
       @Component({
-        selector: 'parent',
-        template: `
-          <ng-template #foo>
-            <span>{{name}}</span>
+        template: ` <ng-template #foo>
+            <span>{{ name }}</span>
           </ng-template>
 
           <child>
             <header vcref [tplRef]="foo" [name]="name">blah</header>
-          </child>`
+          </child>`,
+
+        imports: [Child, forwardRef(() => VCRefDirective)],
       })
       class Parent {
         name: string = 'bar';
       }
 
-      TestBed.configureTestingModule({declarations: [Child, Parent, VCRefDirective]});
       const fixture = TestBed.createComponent(Parent);
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<child><div><header vcref="">blah</header></div></child>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<child><div><header vcref="">blah</header></div></child>',
+      );
 
-      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef !);
+      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef!);
       fixture.detectChanges();
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual('<child><div><header vcref="">blah</header><span>bar</span></div></child>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<child><div><header vcref="">blah</header><span>bar</span></div></child>',
+      );
     });
 
     it('should project the ViewContainerRef content along its host, in a view', () => {
       @Component({
         selector: 'child-with-view',
-        template: `Before (inside)-<ng-content *ngIf="show"></ng-content>-After (inside)`
+        template: `Before (inside)-<ng-content *ngIf="show"></ng-content>-After (inside)`,
+
+        imports: [CommonModule],
       })
       class ChildWithView {
         show: boolean = true;
       }
 
       @Component({
-        selector: 'parent',
-        template: `
-          <ng-template #foo>
-            <span>{{name}}</span>
+        template: ` <ng-template #foo>
+            <span>{{ name }}</span>
           </ng-template>
           <child-with-view>
             Before projected
             <header vcref [tplRef]="foo" [name]="name">blah</header>
             After projected
-          </child-with-view>`
+          </child-with-view>`,
+
+        imports: [ChildWithView, forwardRef(() => VCRefDirective)],
       })
       class Parent {
         name: string = 'bar';
       }
 
-      TestBed.configureTestingModule({declarations: [ChildWithView, Parent, VCRefDirective]});
       const fixture = TestBed.createComponent(Parent);
       fixture.detectChanges();
-      const vcRefDir =
-          fixture.debugElement.query(By.directive(VCRefDirective)).injector.get(VCRefDirective);
+      const vcRefDir = fixture.debugElement
+        .query(By.directive(VCRefDirective))
+        .injector.get(VCRefDirective);
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<child-with-view>Before (inside)- Before projected <header vcref="">blah</header> After projected -After (inside)</child-with-view>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<child-with-view>Before (inside)- Before projected <header vcref="">blah</header> After projected -After (inside)</child-with-view>',
+      );
 
-      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef !);
+      vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef!);
       fixture.detectChanges();
 
-      expect(getElementHtml(fixture.nativeElement))
-          .toEqual(
-              '<child-with-view>Before (inside)- Before projected <header vcref="">blah</header><span>bar</span> After projected -After (inside)</child-with-view>');
+      expect(getElementHtml(fixture.nativeElement)).toEqual(
+        '<child-with-view>Before (inside)- Before projected <header vcref="">blah</header><span>bar</span> After projected -After (inside)</child-with-view>',
+      );
     });
 
     it('should handle empty re-projection into the root of a view', () => {
       @Component({
         selector: 'root-comp',
         template: `<ng-template [ngIf]="show"><ng-content></ng-content></ng-template>`,
+
+        imports: [CommonModule],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
       class RootComp {
         @Input() show: boolean = true;
       }
 
       @Component({
-        selector: 'my-app',
-        template: `<root-comp [show]="show"><ng-content></ng-content><div></div></root-comp>`
+        template: `<root-comp [show]="show"
+          ><ng-content></ng-content>
+          <div></div
+        ></root-comp>`,
+
+        imports: [RootComp],
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
       class MyApp {
         show = true;
       }
 
-      TestBed.configureTestingModule({declarations: [MyApp, RootComp]});
       const fixture = TestBed.createComponent(MyApp);
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelectorAll('div').length).toBe(1);
@@ -2067,129 +3175,125 @@ describe('ViewContainerRef', () => {
     });
 
     describe('with select', () => {
-
       @Component({
         selector: 'child-with-selector',
-        template: `
-          <p class="a"><ng-content select="header"></ng-content></p>
+        template: ` <p class="a"><ng-content select="header"></ng-content></p>
           <p class="b"><ng-content></ng-content></p>`,
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
-      class ChildWithSelector {
-      }
+      class ChildWithSelector {}
 
-      it('should project the ViewContainerRef content along its host, when the host matches a selector',
-         () => {
-           @Component({
-             selector: 'parent',
-             template: `
+      it('should project the ViewContainerRef content along its host, when the host matches a selector', () => {
+        @Component({
+          selector: 'parent',
+          template: `
             <ng-template #foo>
-              <span>{{name}}</span>
+              <span>{{ name }}</span>
             </ng-template>
             <child-with-selector>
               <header vcref [tplRef]="foo" [name]="name">blah</header>
             </child-with-selector>
-          `
-           })
-           class Parent {
-             name: string = 'bar';
-           }
+          `,
 
-           TestBed.configureTestingModule(
-               {declarations: [Parent, ChildWithSelector, VCRefDirective]});
-           const fixture = TestBed.createComponent(Parent);
-           const vcRefDir = fixture.debugElement.query(By.directive(VCRefDirective))
-                                .injector.get(VCRefDirective);
-           fixture.detectChanges();
+          imports: [ChildWithSelector, forwardRef(() => VCRefDirective)],
+        })
+        class Parent {
+          name: string = 'bar';
+        }
 
-           expect(getElementHtml(fixture.nativeElement))
-               .toEqual(
-                   '<child-with-selector><p class="a"><header vcref="">blah</header></p><p class="b"></p></child-with-selector>');
+        const fixture = TestBed.createComponent(Parent);
+        const vcRefDir = fixture.debugElement
+          .query(By.directive(VCRefDirective))
+          .injector.get(VCRefDirective);
+        fixture.detectChanges();
 
-           vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef !);
-           fixture.detectChanges();
+        expect(getElementHtml(fixture.nativeElement)).toEqual(
+          '<child-with-selector><p class="a"><header vcref="">blah</header></p><p class="b"></p></child-with-selector>',
+        );
 
-           expect(getElementHtml(fixture.nativeElement))
-               .toEqual(
-                   '<child-with-selector><p class="a"><header vcref="">blah</header><span>bar</span></p><p class="b"></p></child-with-selector>');
-         });
+        vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef!);
+        fixture.detectChanges();
+
+        expect(getElementHtml(fixture.nativeElement)).toEqual(
+          '<child-with-selector><p class="a"><header vcref="">blah</header><span>bar</span></p><p class="b"></p></child-with-selector>',
+        );
+      });
 
       it('should create embedded view when ViewContainerRef is inside projection', () => {
         @Component({
           selector: 'content-comp',
           template: '<ng-content></ng-content>',
         })
-        class ContentComp {
-        }
+        class ContentComp {}
 
         @Component({
-          selector: 'my-comp',
           template: `
-          <content-comp>
-            <div #target></div>
-          </content-comp>
+            <content-comp>
+              <div #target></div>
+            </content-comp>
 
-          <ng-template #source>My Content</ng-template>
-        `
+            <ng-template #source>My Content</ng-template>
+          `,
+
+          imports: [ContentComp],
         })
         class MyComp {
-          @ViewChild('source', {static: true})
-          source !: TemplateRef<{}>;
+          @ViewChild('source', {static: true}) source!: TemplateRef<{}>;
 
-          @ViewChild('target', {read: ViewContainerRef, static: true})
-          target !: ViewContainerRef;
+          @ViewChild('target', {read: ViewContainerRef, static: true}) target!: ViewContainerRef;
 
-          ngOnInit() { this.target.createEmbeddedView(this.source); }
+          ngOnInit() {
+            this.target.createEmbeddedView(this.source);
+          }
         }
 
-        TestBed.configureTestingModule({declarations: [MyComp, ContentComp]});
         const fixture = TestBed.createComponent(MyComp);
         fixture.detectChanges();
         expect(fixture.debugElement.nativeElement.innerHTML).toContain('My Content');
       });
 
-      it('should not project the ViewContainerRef content, when the host does not match a selector',
-         () => {
-           @Component({
-             selector: 'parent',
-             template: `
+      it('should not project the ViewContainerRef content, when the host does not match a selector', () => {
+        @Component({
+          selector: 'parent',
+          template: `
             <ng-template #foo>
-              <span>{{name}}</span>
+              <span>{{ name }}</span>
             </ng-template>
             <child-with-selector>
               <footer vcref [tplRef]="foo" [name]="name">blah</footer>
             </child-with-selector>
-          `
-           })
-           class Parent {
-             name: string = 'bar';
-           }
+          `,
 
-           TestBed.configureTestingModule(
-               {declarations: [Parent, ChildWithSelector, VCRefDirective]});
-           const fixture = TestBed.createComponent(Parent);
-           const vcRefDir = fixture.debugElement.query(By.directive(VCRefDirective))
-                                .injector.get(VCRefDirective);
-           fixture.detectChanges();
+          imports: [ChildWithSelector, forwardRef(() => VCRefDirective)],
+        })
+        class Parent {
+          name: string = 'bar';
+        }
 
-           expect(getElementHtml(fixture.nativeElement))
-               .toEqual(
-                   '<child-with-selector><p class="a"></p><p class="b"><footer vcref="">blah</footer></p></child-with-selector>');
+        const fixture = TestBed.createComponent(Parent);
+        const vcRefDir = fixture.debugElement
+          .query(By.directive(VCRefDirective))
+          .injector.get(VCRefDirective);
+        fixture.detectChanges();
 
-           vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef !);
-           fixture.detectChanges();
+        expect(getElementHtml(fixture.nativeElement)).toEqual(
+          '<child-with-selector><p class="a"></p><p class="b"><footer vcref="">blah</footer></p></child-with-selector>',
+        );
 
-           expect(getElementHtml(fixture.nativeElement))
-               .toEqual(
-                   '<child-with-selector><p class="a"></p><p class="b"><footer vcref="">blah</footer><span>bar</span></p></child-with-selector>');
-         });
+        vcRefDir.vcref.createEmbeddedView(vcRefDir.tplRef!);
+        fixture.detectChanges();
+
+        expect(getElementHtml(fixture.nativeElement)).toEqual(
+          '<child-with-selector><p class="a"></p><p class="b"><footer vcref="">blah</footer><span>bar</span></p></child-with-selector>',
+        );
+      });
     });
-
   });
 
   describe('root view container ref', () => {
-    let containerEl: HTMLElement|null = null;
+    let containerEl: HTMLElement | null = null;
 
-    beforeEach(() => containerEl = null);
+    beforeEach(() => (containerEl = null));
 
     /**
      * Creates a new test component renderer instance that wraps the root element
@@ -2204,142 +3308,144 @@ describe('ViewContainerRef', () => {
 
           containerEl = document.createElement('div');
           document.body.appendChild(containerEl);
-          containerEl !.appendChild(rootEl);
-        }
+          containerEl!.appendChild(rootEl);
+        },
+        removeAllRootElements() {
+          containerEl?.remove();
+        },
       };
     }
 
     const TEST_COMPONENT_RENDERER = {
       provide: TestComponentRenderer,
       useFactory: createTestComponentRenderer,
-      deps: [DOCUMENT]
+      deps: [DOCUMENT],
     };
 
     it('should check bindings for components dynamically created by root component', () => {
       @Component({
         selector: 'dynamic-cmpt-with-bindings',
-        template: `check count: {{checkCount}}`,
+        template: `check count: {{ checkCount }}`,
+        changeDetection: ChangeDetectionStrategy.Eager,
       })
       class DynamicCompWithBindings implements DoCheck {
         checkCount = 0;
 
-        ngDoCheck() { this.checkCount++; }
+        ngDoCheck() {
+          this.checkCount++;
+        }
       }
 
-      @Component({template: ``})
+      @Component({
+        template: ``,
+        changeDetection: ChangeDetectionStrategy.Eager,
+      })
       class TestComp {
-        constructor(public vcRef: ViewContainerRef, public cfResolver: ComponentFactoryResolver) {}
+        constructor(public vcRef: ViewContainerRef) {}
       }
-
-      @NgModule(
-          {entryComponents: [DynamicCompWithBindings], declarations: [DynamicCompWithBindings]})
-      class DynamicCompWithBindingsModule {
-      }
-
 
       TestBed.configureTestingModule({
-        declarations: [TestComp],
-        imports: [DynamicCompWithBindingsModule],
-        providers: [TEST_COMPONENT_RENDERER]
+        providers: [TEST_COMPONENT_RENDERER],
       });
       const fixture = TestBed.createComponent(TestComp);
-      const {vcRef, cfResolver} = fixture.componentInstance;
+      const {vcRef} = fixture.componentInstance;
       fixture.detectChanges();
 
-      // Ivy inserts a comment for the root view container ref instance. This is not
-      // the case for view engine and we need to adjust the assertions.
-      expect(containerEl !.childNodes.length).toBe(ivyEnabled ? 2 : 1);
-      ivyEnabled && expect(containerEl !.childNodes[1].nodeType).toBe(Node.COMMENT_NODE);
+      expect(containerEl!.childNodes.length).toBe(2);
+      expect(containerEl!.childNodes[1].nodeType).toBe(Node.COMMENT_NODE);
 
-      expect((containerEl !.childNodes[0] as Element).tagName).toBe('DIV');
+      expect((containerEl!.childNodes[0] as Element).tagName).toBe('DIV');
 
-      vcRef.createComponent(cfResolver.resolveComponentFactory(DynamicCompWithBindings));
+      vcRef.createComponent(DynamicCompWithBindings);
       fixture.detectChanges();
 
-      expect(containerEl !.childNodes.length).toBe(ivyEnabled ? 3 : 2);
-      expect(containerEl !.childNodes[1].textContent).toBe('check count: 1');
+      expect(containerEl!.childNodes.length).toBe(3);
+      expect(containerEl!.childNodes[1].textContent).toBe('check count: 1');
 
+      fixture.changeDetectorRef.markForCheck();
       fixture.detectChanges();
 
-      expect(containerEl !.childNodes.length).toBe(ivyEnabled ? 3 : 2);
-      expect(containerEl !.childNodes[1].textContent).toBe('check count: 2');
+      expect(containerEl!.childNodes.length).toBe(3);
+      expect(containerEl!.childNodes[1].textContent).toBe('check count: 2');
     });
 
     it('should create deep DOM tree immediately for dynamically created components', () => {
-      @Component({template: ``})
+      @Component({
+        template: ``,
+      })
       class TestComp {
-        constructor(public vcRef: ViewContainerRef, public cfResolver: ComponentFactoryResolver) {}
+        constructor(public vcRef: ViewContainerRef) {}
       }
 
-      @Component({selector: 'child', template: `<div>{{name}}</div>`})
+      @Component({
+        selector: 'child',
+        template: `<div>{{ name }}</div>`,
+      })
       class Child {
         name = 'text';
       }
 
-      @Component({selector: 'dynamic-cmpt-with-children', template: `<child></child>`})
-      class DynamicCompWithChildren {
-      }
+      @Component({
+        selector: 'dynamic-cmpt-with-children',
+        template: `<child></child>`,
 
-      @NgModule({
-        entryComponents: [DynamicCompWithChildren],
-        declarations: [DynamicCompWithChildren, Child]
+        imports: [Child],
       })
-      class DynamicCompWithChildrenModule {
-      }
+      class DynamicCompWithChildren {}
 
       TestBed.configureTestingModule({
-        declarations: [TestComp],
-        imports: [DynamicCompWithChildrenModule],
-        providers: [TEST_COMPONENT_RENDERER]
+        providers: [TEST_COMPONENT_RENDERER],
       });
 
       const fixture = TestBed.createComponent(TestComp);
-      const {vcRef, cfResolver} = fixture.componentInstance;
+      const {vcRef} = fixture.componentInstance;
       fixture.detectChanges();
 
-      // Ivy inserts a comment for the root view container ref instance. This is not
-      // the case for view engine and we need to adjust the assertions.
-      expect(containerEl !.childNodes.length).toBe(ivyEnabled ? 2 : 1);
-      ivyEnabled && expect(containerEl !.childNodes[1].nodeType).toBe(Node.COMMENT_NODE);
+      expect(containerEl!.childNodes.length).toBe(2);
+      expect(containerEl!.childNodes[1].nodeType).toBe(Node.COMMENT_NODE);
 
-      expect((containerEl !.childNodes[0] as Element).tagName).toBe('DIV');
+      expect((containerEl!.childNodes[0] as Element).tagName).toBe('DIV');
 
-      vcRef.createComponent(cfResolver.resolveComponentFactory(DynamicCompWithChildren));
+      vcRef.createComponent(DynamicCompWithChildren);
 
-      expect(containerEl !.childNodes.length).toBe(ivyEnabled ? 3 : 2);
-      expect(getElementHtml(containerEl !.childNodes[1] as Element))
-          .toBe('<child><div></div></child>');
+      expect(containerEl!.childNodes.length).toBe(3);
+      expect(getElementHtml(containerEl!.childNodes[1] as Element)).toBe(
+        '<child><div></div></child>',
+      );
 
       fixture.detectChanges();
 
-      expect(containerEl !.childNodes.length).toBe(ivyEnabled ? 3 : 2);
-      expect(getElementHtml(containerEl !.childNodes[1] as Element))
-          .toBe(`<child><div>text</div></child>`);
+      expect(containerEl!.childNodes.length).toBe(3);
+      expect(getElementHtml(containerEl!.childNodes[1] as Element)).toBe(
+        `<child><div>text</div></child>`,
+      );
     });
   });
 });
 
 @Component({
   template: `
-    <ng-template #tplRef let-name>{{name}}</ng-template>
+    <ng-template #tplRef let-name>{{ name }}</ng-template>
     <p vcref [tplRef]="tplRef"></p>
   `,
+  imports: [forwardRef(() => VCRefDirective)],
+  changeDetection: ChangeDetectionStrategy.Eager,
 })
-class EmbeddedViewInsertionComp {
-}
+class EmbeddedViewInsertionComp {}
 
 @Directive({
   selector: '[vcref]',
 })
 class VCRefDirective {
-  @Input() tplRef: TemplateRef<any>|undefined;
+  @Input() tplRef: TemplateRef<any> | undefined;
   @Input() name: string = '';
 
   // Injecting the ViewContainerRef to create a dynamic container in which
   // embedded views will be created
   constructor(
-      public vcref: ViewContainerRef, public cfr: ComponentFactoryResolver,
-      public elementRef: ElementRef) {}
+    public vcref: ViewContainerRef,
+    public elementRef: ElementRef,
+  ) {}
 
   createView(s: string, index?: number): EmbeddedViewRef<any> {
     if (!this.tplRef) {
@@ -2352,18 +3458,11 @@ class VCRefDirective {
 
 @Component({
   selector: `embedded-cmp-with-ngcontent`,
-  template: `<ng-content></ng-content><hr><ng-content></ng-content>`
+  template: `<ng-content></ng-content>
+    <hr />
+    <ng-content></ng-content>`,
 })
-class EmbeddedComponentWithNgContent {
-}
-
-@NgModule({
-  exports: [EmbeddedComponentWithNgContent],
-  entryComponents: [EmbeddedComponentWithNgContent],
-  declarations: [EmbeddedComponentWithNgContent],
-})
-class EmbeddedComponentWithNgZoneModule {
-}
+class EmbeddedComponentWithNgContent {}
 
 @Component({
   selector: 'view-container-ref-comp',
@@ -2371,39 +3470,54 @@ class EmbeddedComponentWithNgZoneModule {
     <ng-template #ref0>0</ng-template>
     <ng-template #ref1>1</ng-template>
     <ng-template #ref2>2</ng-template>
-  `
+  `,
 })
 class ViewContainerRefComp {
-  @ViewChildren(TemplateRef) templates !: QueryList<TemplateRef<any>>;
+  @ViewChildren(TemplateRef) templates!: QueryList<TemplateRef<any>>;
 
   constructor(public vcr: ViewContainerRef) {}
 }
 
 @Component({
   selector: 'view-container-ref-app',
-  template: `
-    <view-container-ref-comp></view-container-ref-comp>
-  `
+  template: ` <view-container-ref-comp></view-container-ref-comp> `,
+
+  imports: [ViewContainerRefComp],
 })
 class ViewContainerRefApp {
-  @ViewChild(ViewContainerRefComp) vcrComp !: ViewContainerRefComp;
+  @ViewChild(ViewContainerRefComp) vcrComp!: ViewContainerRefComp;
 }
 
-@Directive({selector: '[structDir]'})
+@Directive({
+  selector: '[structDir]',
+})
 export class StructDir {
-  constructor(private vcref: ViewContainerRef, private tplRef: TemplateRef<any>) {}
+  constructor(
+    private vcref: ViewContainerRef,
+    private tplRef: TemplateRef<any>,
+  ) {}
 
-  create() { this.vcref.createEmbeddedView(this.tplRef); }
+  create() {
+    this.vcref.createEmbeddedView(this.tplRef);
+  }
 
-  destroy() { this.vcref.clear(); }
+  destroy() {
+    this.vcref.clear();
+  }
 }
 
-@Component({selector: 'destroy-cases', template: `  `})
+@Component({
+  selector: 'destroy-cases',
+  template: ``,
+  imports: [NgTemplateOutlet, StructDir],
+})
 class DestroyCasesComp {
-  @ViewChildren(StructDir) structDirs !: QueryList<StructDir>;
+  @ViewChildren(StructDir) structDirs!: QueryList<StructDir>;
 }
 
-@Directive({selector: '[constructorDir]'})
+@Directive({
+  selector: '[constructorDir]',
+})
 class ConstructorDir {
   constructor(vcref: ViewContainerRef, tplRef: TemplateRef<any>) {
     vcref.createEmbeddedView(tplRef);
@@ -2416,10 +3530,12 @@ class ConstructorDir {
     <div *constructorDir>
       <span *constructorDir #foo></span>
     </div>
-  `
+  `,
+
+  imports: [ConstructorDir],
 })
 class ConstructorApp {
-  @ViewChild('foo', {static: true}) foo !: ElementRef;
+  @ViewChild('foo', {static: true}) foo!: ElementRef;
 }
 
 @Component({
@@ -2428,8 +3544,10 @@ class ConstructorApp {
     <ng-template constructorDir #foo>
       <div #foo></div>
     </ng-template>
-  `
+  `,
+
+  imports: [ConstructorDir],
 })
 class ConstructorAppWithQueries {
-  @ViewChild('foo', {static: true}) foo !: TemplateRef<any>;
+  @ViewChild('foo', {static: true}) foo!: TemplateRef<any>;
 }

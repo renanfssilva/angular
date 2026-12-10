@@ -1,11 +1,14 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
-import {computeMsgId} from '@angular/compiler';
+// This module specifier is intentionally a relative path to allow bundling the code directly
+// into the package.
+// @ng_package: ignore-cross-repo-import
+import {computeMsgId} from '../../../../compiler/src/i18n/digest';
 
 import {BLOCK_MARKER, ID_SEPARATOR, LEGACY_ID_INDICATOR, MEANING_SEPARATOR} from './constants';
 
@@ -13,7 +16,7 @@ import {BLOCK_MARKER, ID_SEPARATOR, LEGACY_ID_INDICATOR, MEANING_SEPARATOR} from
  * Re-export this helper function so that users of `@angular/localize` don't need to actively import
  * from `@angular/compiler`.
  */
-export {computeMsgId} from '@angular/compiler';
+export {computeMsgId};
 
 /**
  * A string containing a translation source message.
@@ -30,39 +33,50 @@ export type SourceMessage = string;
  * I.E. the message that indicates what will be translated to.
  *
  * Uses `{$placeholder-name}` to indicate a placeholder.
+ *
+ * @publicApi
  */
 export type TargetMessage = string;
 
 /**
  * A string that uniquely identifies a message, to be used for matching translations.
+ *
+ * @publicApi
  */
 export type MessageId = string;
 
 /**
- * Information parsed from a `$localize` tagged string that is used to translate it.
+ * Declares a copy of the `AbsoluteFsPath` branded type in `@angular/compiler-cli` to avoid an
+ * import into `@angular/compiler-cli`. The compiler-cli's declaration files are not necessarily
+ * compatible with web environments that use `@angular/localize`, and would inadvertently include
+ * `typescript` declaration files in any compilation unit that uses `@angular/localize` (which
+ * increases parsing time and memory usage during builds) using a default import that only
+ * type-checks when `allowSyntheticDefaultImports` is enabled.
  *
- * For example:
- *
- * ```
- * const name = 'Jo Bloggs';
- * $localize`Hello ${name}:title!`;
- * ```
- *
- * May be parsed into:
- *
- * ```
- * {
- *   messageId: '6998194507597730591',
- *   substitutions: { title: 'Jo Bloggs' },
- *   messageString: 'Hello {$title}!',
- * }
- * ```
+ * @see https://github.com/angular/angular/issues/45179
  */
-export interface ParsedMessage {
+type AbsoluteFsPathLocalizeCopy = string & {_brand: 'AbsoluteFsPath'};
+
+/**
+ * The location of the message in the source file.
+ *
+ * The `line` and `column` values for the `start` and `end` properties are zero-based.
+ */
+export interface SourceLocation {
+  start: {line: number; column: number};
+  end: {line: number; column: number};
+  file: AbsoluteFsPathLocalizeCopy;
+  text?: string;
+}
+
+/**
+ * Additional information that can be associated with a message.
+ */
+export interface MessageMetadata {
   /**
-   * The key used to look up the appropriate translation target.
+   * A human readable rendering of the message
    */
-  messageId: MessageId;
+  text: string;
   /**
    * Legacy message ids, if provided.
    *
@@ -73,27 +87,75 @@ export interface ParsedMessage {
    * attached by the compiler to the `$localize` metablock so it can be used if needed at the point
    * of translation if the translations are encoded using the legacy message id.
    */
-  legacyIds: MessageId[];
+  legacyIds?: string[];
   /**
-   * A mapping of placeholder names to substitution values.
+   * The id of the `message` if a custom one was specified explicitly.
+   *
+   * This id overrides any computed or legacy ids.
    */
-  substitutions: Record<string, any>;
-  /**
-   * A human readable rendering of the message
-   */
-  messageString: string;
+  customId?: string;
   /**
    * The meaning of the `message`, used to distinguish identical `messageString`s.
    */
-  meaning: string;
+  meaning?: string;
   /**
    * The description of the `message`, used to aid translation.
    */
-  description: string;
+  description?: string;
+  /**
+   * The location of the message in the source.
+   */
+  location?: SourceLocation;
+}
+
+/**
+ * Information parsed from a `$localize` tagged string that is used to translate it.
+ *
+ * For example:
+ *
+ * ```ts
+ * const name = 'Jo Bloggs';
+ * $localize`Hello ${name}:title@@ID:!`;
+ * ```
+ *
+ * May be parsed into:
+ *
+ * ```ts
+ * {
+ *   id: '6998194507597730591',
+ *   substitutions: { title: 'Jo Bloggs' },
+ *   messageString: 'Hello {$title}!',
+ *   placeholderNames: ['title'],
+ *   associatedMessageIds: { title: 'ID' },
+ * }
+ * ```
+ */
+export interface ParsedMessage extends MessageMetadata {
+  /**
+   * The key used to look up the appropriate translation target.
+   */
+  id: MessageId;
+  /**
+   * A mapping of placeholder names to substitution values.
+   */
+  substitutions: Record<string, unknown>;
+  /**
+   * An optional mapping of placeholder names to associated MessageIds.
+   * This can be used to match ICU placeholders to the message that contains the ICU.
+   */
+  associatedMessageIds?: Record<string, MessageId>;
+  /**
+   * An optional mapping of placeholder names to source locations
+   */
+  substitutionLocations?: Record<string, SourceLocation | undefined>;
   /**
    * The static parts of the message.
    */
   messageParts: string[];
+  /**
+   * An optional mapping of message parts to source locations
+   */
+  messagePartLocations?: (SourceLocation | undefined)[];
   /**
    * The names of the placeholders that will be replaced with substitutions.
    */
@@ -101,46 +163,59 @@ export interface ParsedMessage {
 }
 
 /**
- * Parse a `$localize` tagged string into a structure that can be used for translation.
+ * Parse a `$localize` tagged string into a structure that can be used for translation or
+ * extraction.
  *
  * See `ParsedMessage` for an example.
  */
 export function parseMessage(
-    messageParts: TemplateStringsArray, expressions?: readonly any[]): ParsedMessage {
-  const substitutions: {[placeholderName: string]: any} = {};
+  messageParts: TemplateStringsArray,
+  expressions?: readonly unknown[],
+  location?: SourceLocation,
+  messagePartLocations?: (SourceLocation | undefined)[],
+  expressionLocations: (SourceLocation | undefined)[] = [],
+): ParsedMessage {
+  const substitutions: Record<string, unknown> = {};
+  const substitutionLocations: {[placeholderName: string]: SourceLocation | undefined} = {};
+  const associatedMessageIds: {[placeholderName: string]: MessageId} = {};
   const metadata = parseMetadata(messageParts[0], messageParts.raw[0]);
   const cleanedMessageParts: string[] = [metadata.text];
   const placeholderNames: string[] = [];
   let messageString = metadata.text;
   for (let i = 1; i < messageParts.length; i++) {
-    const {text: messagePart, block: placeholderName = computePlaceholderName(i)} =
-        splitBlock(messageParts[i], messageParts.raw[i]);
+    const {
+      messagePart,
+      placeholderName = computePlaceholderName(i),
+      associatedMessageId,
+    } = parsePlaceholder(messageParts[i], messageParts.raw[i]);
     messageString += `{$${placeholderName}}${messagePart}`;
     if (expressions !== undefined) {
       substitutions[placeholderName] = expressions[i - 1];
+      substitutionLocations[placeholderName] = expressionLocations[i - 1];
     }
     placeholderNames.push(placeholderName);
+    if (associatedMessageId !== undefined) {
+      associatedMessageIds[placeholderName] = associatedMessageId;
+    }
     cleanedMessageParts.push(messagePart);
   }
-  const messageId = metadata.id || computeMsgId(messageString, metadata.meaning || '');
-  const legacyIds = metadata.legacyIds.filter(id => id !== messageId);
+  const messageId = metadata.customId || computeMsgId(messageString, metadata.meaning || '');
+  const legacyIds = metadata.legacyIds ? metadata.legacyIds.filter((id) => id !== messageId) : [];
   return {
-    messageId,
+    id: messageId,
     legacyIds,
     substitutions,
-    messageString,
+    substitutionLocations,
+    text: messageString,
+    customId: metadata.customId,
     meaning: metadata.meaning || '',
     description: metadata.description || '',
-    messageParts: cleanedMessageParts, placeholderNames,
+    messageParts: cleanedMessageParts,
+    messagePartLocations,
+    placeholderNames,
+    associatedMessageIds,
+    location,
   };
-}
-
-export interface MessageMetadata {
-  text: string;
-  meaning: string|undefined;
-  description: string|undefined;
-  id: string|undefined;
-  legacyIds: string[];
 }
 
 /**
@@ -155,14 +230,14 @@ export interface MessageMetadata {
  * For example:
  *
  * ```ts
- * `:meaning|description@@custom-id`
- * `:meaning|@@custom-id`
- * `:meaning|description`
- * `description@@custom-id`
- * `meaning|`
- * `description`
- * `@@custom-id`
- * `:meaning|description@@custom-id␟legacy-id-1␟legacy-id-2`
+ * `:meaning|description@@custom-id:`
+ * `:meaning|@@custom-id:`
+ * `:meaning|description:`
+ * `:description@@custom-id:`
+ * `:meaning|:`
+ * `:description:`
+ * `:@@custom-id:`
+ * `:meaning|description@@custom-id␟legacy-id-1␟legacy-id-2:`
  * ```
  *
  * @param cooked The cooked version of the message part to parse.
@@ -170,12 +245,12 @@ export interface MessageMetadata {
  * @returns A object containing any metadata that was parsed from the message part.
  */
 export function parseMetadata(cooked: string, raw: string): MessageMetadata {
-  const {text, block} = splitBlock(cooked, raw);
+  const {text: messageString, block} = splitBlock(cooked, raw);
   if (block === undefined) {
-    return {text, meaning: undefined, description: undefined, id: undefined, legacyIds: []};
+    return {text: messageString};
   } else {
     const [meaningDescAndId, ...legacyIds] = block.split(LEGACY_ID_INDICATOR);
-    const [meaningAndDesc, id] = meaningDescAndId.split(ID_SEPARATOR, 2);
+    const [meaningAndDesc, customId] = meaningDescAndId.split(ID_SEPARATOR, 2);
     let [meaning, description]: (string | undefined)[] = meaningAndDesc.split(MEANING_SEPARATOR, 2);
     if (description === undefined) {
       description = meaning;
@@ -184,7 +259,40 @@ export function parseMetadata(cooked: string, raw: string): MessageMetadata {
     if (description === '') {
       description = undefined;
     }
-    return {text, meaning, description, id, legacyIds};
+    return {text: messageString, meaning, description, customId, legacyIds};
+  }
+}
+
+/**
+ * Parse the given message part (`cooked` + `raw`) to extract any placeholder metadata from the
+ * text.
+ *
+ * If the message part has a metadata block this function will extract the `placeholderName` and
+ * `associatedMessageId` (if provided) from the block.
+ *
+ * These metadata properties are serialized in the string delimited by `@@`.
+ *
+ * For example:
+ *
+ * ```ts
+ * `:placeholder-name@@associated-id:`
+ * ```
+ *
+ * @param cooked The cooked version of the message part to parse.
+ * @param raw The raw version of the message part to parse.
+ * @returns A object containing the metadata (`placeholderName` and `associatedMessageId`) of the
+ *     preceding placeholder, along with the static text that follows.
+ */
+export function parsePlaceholder(
+  cooked: string,
+  raw: string,
+): {messagePart: string; placeholderName?: string; associatedMessageId?: string} {
+  const {text: messagePart, block} = splitBlock(cooked, raw);
+  if (block === undefined) {
+    return {messagePart};
+  } else {
+    const [placeholderName, associatedMessageId] = block.split(ID_SEPARATOR);
+    return {messagePart, placeholderName, associatedMessageId};
   }
 }
 
@@ -208,7 +316,7 @@ export function parseMetadata(cooked: string, raw: string): MessageMetadata {
  * exists.
  * @throws an error if the `block` is unterminated
  */
-export function splitBlock(cooked: string, raw: string): {text: string, block?: string} {
+export function splitBlock(cooked: string, raw: string): {text: string; block?: string} {
   if (raw.charAt(0) !== BLOCK_MARKER) {
     return {text: cooked};
   } else {
@@ -219,7 +327,6 @@ export function splitBlock(cooked: string, raw: string): {text: string, block?: 
     };
   }
 }
-
 
 function computePlaceholderName(index: number) {
   return index === 1 ? 'PH' : `PH_${index - 1}`;
@@ -235,10 +342,6 @@ function computePlaceholderName(index: number) {
  * @throws an error if the block is unterminated
  */
 export function findEndOfBlock(cooked: string, raw: string): number {
-  /************************************************************************************************
-  * This function is repeated in `src/localize/src/localize.ts` and the two should be kept in sync.
-  * (See that file for more explanation of why.)
-  ************************************************************************************************/
   for (let cookedIndex = 1, rawIndex = 1; cookedIndex < cooked.length; cookedIndex++, rawIndex++) {
     if (raw[rawIndex] === '\\') {
       rawIndex++;

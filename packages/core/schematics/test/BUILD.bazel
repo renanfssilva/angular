@@ -1,34 +1,40 @@
-load("//tools:defaults.bzl", "jasmine_node_test", "ts_library")
+load("//tools:defaults.bzl", "jasmine_test", "ts_project")
 
-ts_library(
+ts_project(
     name = "test_lib",
     testonly = True,
-    srcs = glob(["**/*.ts"]),
-    data = [
-        "//packages/core/schematics:migrations.json",
-    ],
+    srcs = glob(["*.ts"]),
     deps = [
-        "//packages/core/schematics/migrations/dynamic-queries",
-        "//packages/core/schematics/migrations/missing-injectable",
-        "//packages/core/schematics/migrations/module-with-providers",
-        "//packages/core/schematics/migrations/move-document",
-        "//packages/core/schematics/migrations/renderer-to-renderer2",
-        "//packages/core/schematics/migrations/static-queries",
-        "//packages/core/schematics/migrations/template-var-assignment",
-        "//packages/core/schematics/migrations/undecorated-classes-with-decorated-fields",
-        "//packages/core/schematics/migrations/undecorated-classes-with-di",
+        "//:node_modules/@angular-devkit/core",
+        "//:node_modules/@angular-devkit/schematics",
         "//packages/core/schematics/utils",
-        "@npm//@angular-devkit/core",
-        "@npm//@angular-devkit/schematics",
-        "@npm//@types/shelljs",
-        "@npm//tslint",
+        "//packages/core/schematics/utils/tsurge",
     ],
 )
 
-jasmine_node_test(
+jasmine_test(
     name = "test",
-    deps = [
+    timeout = "moderate",
+    data = [
         ":test_lib",
-        "@npm//shelljs",
+        "//:node_modules/@angular/compiler",
+        "//:node_modules/@angular/compiler-cli",
+        "//packages/core/schematics:bundles",
+        "//packages/core/schematics:schematics_jsons",
+        "//packages/core/schematics/ng-generate/cleanup-unused-imports:static_files",
+        "//packages/core/schematics/ng-generate/common-to-standalone-migration:static_files",
+        "//packages/core/schematics/ng-generate/control-flow-migration:static_files",
+        "//packages/core/schematics/ng-generate/inject-migration:static_files",
+        "//packages/core/schematics/ng-generate/ngstyle-to-style-migration:static_files",
+        "//packages/core/schematics/ng-generate/output-migration:static_files",
+        "//packages/core/schematics/ng-generate/route-lazy-loading:static_files",
+        "//packages/core/schematics/ng-generate/router-testing-module-migration:static_files",
+        "//packages/core/schematics/ng-generate/self-closing-tags-migration:static_files",
+        "//packages/core/schematics/ng-generate/service-migration:static_files",
+        "//packages/core/schematics/ng-generate/signal-input-migration:static_files",
+        "//packages/core/schematics/ng-generate/signal-queries-migration:static_files",
+        "//packages/core/schematics/ng-generate/signals:static_files",
+        "//packages/core/schematics/ng-generate/standalone-migration:static_files",
     ],
+    shard_count = 16,
 )

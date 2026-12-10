@@ -1,30 +1,45 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {browser} from 'protractor';
+import * as webdriver from 'selenium-webdriver';
+import {
+  createWebDriver,
+  verifyNoBrowserErrors,
+  waitForAngular,
+} from '../../../../packages/examples/test-utils/index.js';
 
-import {verifyNoBrowserErrors} from '../../../e2e_util/e2e_util';
+describe('http', function () {
+  let driver: webdriver.WebDriver;
+  let baseUrl: string;
 
-describe('http', function() {
+  beforeAll(async () => {
+    ({driver, baseUrl} = await createWebDriver());
+  });
 
-  afterEach(verifyNoBrowserErrors);
+  afterAll(async () => {
+    await driver.quit();
+  });
 
-  describe('fetching', function() {
-    const URL = '/';
+  afterEach(async () => {
+    await verifyNoBrowserErrors(driver);
+  });
 
-    it('should fetch and display people', function() {
-      browser.get(URL);
-      expect(getComponentText('http-app', '.people')).toEqual('hello, Jeff');
+  describe('fetching', function () {
+    it('should fetch and display people', async function () {
+      await driver.get(`${baseUrl}/`);
+      await waitForAngular(driver);
+      expect(await getComponentText(driver, 'http-app', '.people')).toEqual('hello, Jeff');
     });
   });
 });
 
-function getComponentText(selector: string, innerSelector: string) {
-  return browser.executeScript(
-      `return document.querySelector("${selector}").querySelector("${innerSelector}").textContent.trim()`);
+function getComponentText(driver: webdriver.WebDriver, selector: string, innerSelector: string) {
+  return driver.executeScript<string>(
+    `return document.querySelector("${selector}").querySelector("${innerSelector}").textContent.trim()`,
+  );
 }

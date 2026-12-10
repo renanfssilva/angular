@@ -1,19 +1,25 @@
-load("//tools:defaults.bzl", "ts_library")
+load("//tools:defaults.bzl", "ts_project")
 
 package(default_visibility = ["//visibility:public"])
 
 exports_files(["package.json"])
 
-ts_library(
+ts_project(
     name = "init",
     srcs = glob(
         [
             "**/*.ts",
         ],
     ),
-    module_name = "@angular/localize/init",
     deps = [
-        "//packages/localize/src/localize",
-        "@npm//@types/node",
+        "//:node_modules/@types/node",
+        "//packages/localize",
     ],
+)
+
+filegroup(
+    name = "files_for_docgen",
+    srcs = glob([
+        "*.ts",
+    ]) + ["PACKAGE.md"],
 )

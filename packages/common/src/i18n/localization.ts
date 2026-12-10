@@ -1,22 +1,30 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {Inject, Injectable, LOCALE_ID} from '@angular/core';
-import {Plural, getLocalePluralCase} from './locale_data_api';
+import {
+  inject,
+  Inject,
+  Injectable,
+  LOCALE_ID,
+  ɵRuntimeError as RuntimeError,
+  Service,
+} from '@angular/core';
 
+import {RuntimeErrorCode} from '../errors';
+import {getLocalePluralCase, Plural} from './locale_data_api';
 
 /**
  * @publicApi
  */
+@Service({factory: () => new NgLocaleLocalization(inject(LOCALE_ID))})
 export abstract class NgLocalization {
-  abstract getPluralCategory(value: any, locale?: string): string;
+  abstract getPluralCategory(value: number, locale?: string): string;
 }
-
 
 /**
  * Returns the plural category for a given value.
@@ -24,7 +32,11 @@ export abstract class NgLocalization {
  * - the plural category otherwise
  */
 export function getPluralCategory(
-    value: number, cases: string[], ngLocalization: NgLocalization, locale?: string): string {
+  value: number,
+  cases: string[],
+  ngLocalization: NgLocalization,
+  locale?: string,
+): string {
   let key = `=${value}`;
 
   if (cases.indexOf(key) > -1) {
@@ -41,7 +53,10 @@ export function getPluralCategory(
     return 'other';
   }
 
-  throw new Error(`No plural message found for value "${value}"`);
+  throw new RuntimeError(
+    RuntimeErrorCode.NO_PLURAL_MESSAGE_FOUND,
+    ngDevMode && `No plural message found for value "${value}"`,
+  );
 }
 
 /**
@@ -51,9 +66,11 @@ export function getPluralCategory(
  */
 @Injectable()
 export class NgLocaleLocalization extends NgLocalization {
-  constructor(@Inject(LOCALE_ID) protected locale: string) { super(); }
+  constructor(@Inject(LOCALE_ID) protected locale: string) {
+    super();
+  }
 
-  getPluralCategory(value: any, locale?: string): string {
+  override getPluralCategory(value: number, locale?: string): string {
     const plural = getLocalePluralCase(locale || this.locale)(value);
 
     switch (plural) {

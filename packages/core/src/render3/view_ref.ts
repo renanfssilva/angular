@@ -1,103 +1,138 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {ApplicationRef} from '../application_ref';
-import {ChangeDetectorRef as viewEngine_ChangeDetectorRef} from '../change_detection/change_detector_ref';
-import {ViewContainerRef as viewEngine_ViewContainerRef} from '../linker/view_container_ref';
-import {EmbeddedViewRef as viewEngine_EmbeddedViewRef, InternalViewRef as viewEngine_InternalViewRef} from '../linker/view_ref';
-import {checkNoChangesInRootView, checkNoChangesInternal, detectChangesInRootView, detectChangesInternal, markViewDirty, storeCleanupFn} from './instructions/shared';
-import {CONTAINER_HEADER_OFFSET} from './interfaces/container';
-import {TElementNode, TNode, TNodeType, TViewNode} from './interfaces/node';
-import {isLContainer} from './interfaces/type_checks';
-import {CONTEXT, DECLARATION_COMPONENT_VIEW, FLAGS, HOST, LView, LViewFlags, TVIEW, TView, T_HOST} from './interfaces/view';
-import {assertNodeOfPossibleTypes} from './node_assert';
-import {destroyLView, renderDetachView} from './node_manipulation';
-import {getLViewParent} from './util/view_traversal_utils';
-import {unwrapRNode} from './util/view_utils';
+import type {ChangeDetectorRef} from '../change_detection/change_detector_ref';
+import {NotificationSource} from '../change_detection/scheduling/zoneless_scheduling';
+import {
+  USE_EXHAUSTIVE_CHECK_NO_CHANGES_DEFAULT,
+  UseExhaustiveCheckNoChanges,
+} from '../change_detection/use_exhaustive_check_no_changes';
+import type {ApplicationRef} from '../core';
+import {RuntimeError, RuntimeErrorCode} from '../errors';
+import type {EmbeddedViewRef} from '../linker/view_ref';
+import {removeFromArray} from '../util/array_utils';
+import {assertEqual} from '../util/assert';
 
+import {collectNativeNodes} from './collect_native_nodes';
+import {checkNoChangesInternal, detectChangesInternal} from './instructions/change_detection';
+import {markViewDirty} from './instructions/mark_view_dirty';
+import {CONTAINER_HEADER_OFFSET, VIEW_REFS} from './interfaces/container';
+import {isDestroyed, isLContainer, isRootView} from './interfaces/type_checks';
+import {
+  CONTEXT,
+  DECLARATION_LCONTAINER,
+  FLAGS,
+  INJECTOR,
+  LView,
+  LViewFlags,
+  PARENT,
+  TVIEW,
+} from './interfaces/view';
+import {destroyLView, detachMovedView, detachViewFromDOM} from './node_manipulation';
+import {
+  markViewForRefresh,
+  requiresRefreshOrTraversal,
+  storeLViewOnDestroy,
+  updateAncestorTraversalFlagsOnAttach,
+} from './util/view_utils';
+import {detachView, trackMovedView} from './view/container';
 
-
-// Needed due to tsickle downleveling where multiple `implements` with classes creates
-// multiple @extends in Closure annotations, which is illegal. This workaround fixes
-// the multiple @extends by making the annotation @implements instead
-export interface viewEngine_ChangeDetectorRef_interface extends viewEngine_ChangeDetectorRef {}
-
-export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_InternalViewRef,
-    viewEngine_ChangeDetectorRef_interface {
-  private _appRef: ApplicationRef|null = null;
-  private _viewContainerRef: viewEngine_ViewContainerRef|null = null;
-
-  /**
-   * @internal
-   */
-  public _tViewNode: TViewNode|null = null;
+export class ViewRef<T> implements EmbeddedViewRef<T>, ChangeDetectorRef {
+  private _appRef: ApplicationRef | null = null;
+  private _attachedToViewContainer = false;
+  private exhaustive?: boolean;
 
   get rootNodes(): any[] {
     const lView = this._lView;
-    if (lView[HOST] == null) {
-      const hostTView = lView[T_HOST] as TViewNode;
-      return collectNativeNodes(lView[TVIEW], lView, hostTView.child, []);
-    }
-    return [];
+    const tView = lView[TVIEW];
+    return collectNativeNodes(tView, lView, tView.firstChild, []);
   }
 
   constructor(
-      /**
-       * This represents `LView` associated with the component when ViewRef is a ChangeDetectorRef.
-       *
-       * When ViewRef is created for a dynamic component, this also represents the `LView` for the
-       * component.
-       *
-       * For a "regular" ViewRef created for an embedded view, this is the `LView` for the embedded
-       * view.
-       *
-       * @internal
-       */
-      public _lView: LView,
+    /**
+     * This represents `LView` associated with the component when ViewRef is a ChangeDetectorRef.
+     *
+     * When ViewRef is created for a dynamic component, this also represents the `LView` for the
+     * component.
+     *
+     * For a "regular" ViewRef created for an embedded view, this is the `LView` for the embedded
+     * view.
+     *
+     * @internal
+     */
+    public _lView: LView,
 
-      /**
-       * This represents the `LView` associated with the point where `ChangeDetectorRef` was
-       * requested.
-       *
-       * This may be different from `_lView` if the `_cdRefInjectingView` is an embedded view.
-       */
-      private _cdRefInjectingView?: LView) {}
+    /**
+     * This represents the `LView` associated with the point where `ChangeDetectorRef` was
+     * requested.
+     *
+     * This may be different from `_lView` if the `_cdRefInjectingView` is an embedded view.
+     */
+    private _cdRefInjectingView?: LView,
+  ) {}
 
-  get context(): T { return this._lView[CONTEXT] as T; }
+  get context(): T {
+    return this._lView[CONTEXT] as unknown as T;
+  }
+
+  /**
+   * @deprecated Replacing the full context object is not supported. Modify the context
+   *   directly, or consider using a `Proxy` if you need to replace the full object.
+   * // TODO(devversion): Remove this.
+   */
+  set context(value: T) {
+    if (ngDevMode) {
+      // Note: We have a warning message here because the `@deprecated` JSDoc will not be picked
+      // up for assignments on the setter. We want to let users know about the deprecated usage.
+      console.warn(
+        'Angular: Replacing the `context` object of an `EmbeddedViewRef` is deprecated.',
+      );
+    }
+
+    this._lView[CONTEXT] = value as unknown as {};
+  }
 
   get destroyed(): boolean {
-    return (this._lView[FLAGS] & LViewFlags.Destroyed) === LViewFlags.Destroyed;
+    return isDestroyed(this._lView);
   }
 
   destroy(): void {
     if (this._appRef) {
       this._appRef.detachView(this);
-    } else if (this._viewContainerRef) {
-      const index = this._viewContainerRef.indexOf(this);
-
-      if (index > -1) {
-        this._viewContainerRef.detach(index);
+    } else if (this._attachedToViewContainer) {
+      const parent = this._lView[PARENT];
+      if (isLContainer(parent)) {
+        const viewRefs = parent[VIEW_REFS] as ViewRef<unknown>[] | null;
+        const index = viewRefs ? viewRefs.indexOf(this) : -1;
+        if (index > -1) {
+          ngDevMode &&
+            assertEqual(
+              index,
+              parent.indexOf(this._lView) - CONTAINER_HEADER_OFFSET,
+              'An attached view should be in the same position within its container as its ViewRef in the VIEW_REFS array.',
+            );
+          detachView(parent, index);
+          removeFromArray(viewRefs!, index);
+        }
       }
-
-      this._viewContainerRef = null;
+      this._attachedToViewContainer = false;
     }
     destroyLView(this._lView[TVIEW], this._lView);
   }
 
-  onDestroy(callback: Function) { storeCleanupFn(this._lView[TVIEW], this._lView, callback); }
+  onDestroy(callback: Function) {
+    storeLViewOnDestroy(this._lView, callback as () => void);
+  }
 
   /**
    * Marks a view and all of its ancestors dirty.
    *
-   * It also triggers change detection by calling `scheduleTick` internally, which coalesces
-   * multiple `markForCheck` calls to into one change detection run.
-   *
-   * This can be used to ensure an {@link ChangeDetectionStrategy#OnPush OnPush} component is
+   * This can be used to ensure an {@link ChangeDetectionStrategy#OnPush} component is
    * checked when it needs to be re-rendered but the two normal triggers haven't marked it
    * dirty (i.e. inputs haven't changed and events haven't fired in the view).
    *
@@ -106,11 +141,10 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * @usageNotes
    * ### Example
    *
-   * ```typescript
+   * ```ts
    * @Component({
-   *   selector: 'my-app',
+   *   selector: 'app-root',
    *   template: `Number of ticks: {{numberOfTicks}}`
-   *   changeDetection: ChangeDetectionStrategy.OnPush,
    * })
    * class AppComponent {
    *   numberOfTicks = 0;
@@ -125,14 +159,16 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * }
    * ```
    */
-  markForCheck(): void { markViewDirty(this._cdRefInjectingView || this._lView); }
+  markForCheck(): void {
+    markViewDirty(this._cdRefInjectingView || this._lView, NotificationSource.MarkForCheck);
+  }
 
   /**
    * Detaches the view from the change detection tree.
    *
    * Detached views will not be checked during change detection runs until they are
    * re-attached, even if they are dirty. `detach` can be used in combination with
-   * {@link ChangeDetectorRef#detectChanges detectChanges} to implement local change
+   * {@link ChangeDetectorRef#detectChanges} to implement local change
    * detection checks.
    *
    * <!-- TODO: Add a link to a chapter on detach/reattach/local digest -->
@@ -146,7 +182,7 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * we want to check and update the list every five seconds. We can do that by detaching
    * the component's change detector and doing a local check every five seconds.
    *
-   * ```typescript
+   * ```ts
    * class DataProvider {
    *   // in a real application the returned data will be different every time
    *   get data() {
@@ -157,7 +193,9 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * @Component({
    *   selector: 'giant-list',
    *   template: `
-   *     <li *ngFor="let d of dataProvider.data">Data {{d}}</li>
+   *     @for(d of dataProvider.data; track $index) {
+   *        <li>Data {{d}}</li>
+   *     }
    *   `,
    * })
    * class GiantList {
@@ -180,13 +218,15 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * }
    * ```
    */
-  detach(): void { this._lView[FLAGS] &= ~LViewFlags.Attached; }
+  detach(): void {
+    this._lView[FLAGS] &= ~LViewFlags.Attached;
+  }
 
   /**
    * Re-attaches a view to the change detection tree.
    *
    * This can be used to re-attach views that were previously detached from the tree
-   * using {@link ChangeDetectorRef#detach detach}. Views are attached to the tree by default.
+   * using {@link ChangeDetectorRef#detach}. Views are attached to the tree by default.
    *
    * <!-- TODO: Add a link to a chapter on detach/reattach/local digest -->
    *
@@ -197,7 +237,7 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * its change detector from the main change detector tree when the component's live property
    * is set to false.
    *
-   * ```typescript
+   * ```ts
    * class DataProvider {
    *   data = 1;
    *
@@ -226,7 +266,7 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * }
    *
    * @Component({
-   *   selector: 'my-app',
+   *   selector: 'app-root',
    *   providers: [DataProvider],
    *   template: `
    *     Live Update: <input type="checkbox" [(ngModel)]="live">
@@ -238,12 +278,15 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * }
    * ```
    */
-  reattach(): void { this._lView[FLAGS] |= LViewFlags.Attached; }
+  reattach(): void {
+    updateAncestorTraversalFlagsOnAttach(this._lView);
+    this._lView[FLAGS] |= LViewFlags.Attached;
+  }
 
   /**
    * Checks the view and its children.
    *
-   * This can also be used in combination with {@link ChangeDetectorRef#detach detach} to implement
+   * This can also be used in combination with {@link ChangeDetectorRef#detach} to implement
    * local change detection checks.
    *
    * <!-- TODO: Add a link to a chapter on detach/reattach/local digest -->
@@ -259,9 +302,17 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * We can do that by detaching the component's change detector and doing a local change detection
    * check every five seconds.
    *
-   * See {@link ChangeDetectorRef#detach detach} for more information.
+   * See {@link ChangeDetectorRef#detach} for more information.
    */
-  detectChanges(): void { detectChangesInternal(this._lView[TVIEW], this._lView, this.context); }
+  detectChanges(): void {
+    // Add `RefreshView` flag to ensure this view is refreshed if not already dirty.
+    // `RefreshView` flag is used intentionally over `Dirty` because it gets cleared before
+    // executing any of the actual refresh code while the `Dirty` flag doesn't get cleared
+    // until the end of the refresh. Using `RefreshView` prevents creating a potential difference
+    // in the state of the LViewFlags during template execution.
+    this._lView[FLAGS] |= LViewFlags.RefreshView;
+    detectChangesInternal(this._lView);
+  }
 
   /**
    * Checks the change detector and its children, and throws if any changes are detected.
@@ -269,81 +320,70 @@ export class ViewRef<T> implements viewEngine_EmbeddedViewRef<T>, viewEngine_Int
    * This is used in development mode to verify that running change detection doesn't
    * introduce other changes.
    */
-  checkNoChanges(): void { checkNoChangesInternal(this._lView[TVIEW], this._lView, this.context); }
-
-  attachToViewContainerRef(vcRef: viewEngine_ViewContainerRef) {
-    if (this._appRef) {
-      throw new Error('This view is already attached directly to the ApplicationRef!');
+  checkNoChanges(): void {
+    // Note: we use `if (ngDevMode) { ... }` instead of an early return.
+    // ESBuild is conservative about removing dead code that follows `return;`
+    // inside a function body, so the block may remain in the bundle.
+    // Using a conditional ensures the dev-only logic is reliably tree-shaken
+    // in production builds.
+    if (ngDevMode) {
+      try {
+        this.exhaustive ??= this._lView[INJECTOR].get(
+          UseExhaustiveCheckNoChanges,
+          USE_EXHAUSTIVE_CHECK_NO_CHANGES_DEFAULT,
+        );
+      } catch {
+        this.exhaustive = USE_EXHAUSTIVE_CHECK_NO_CHANGES_DEFAULT;
+      }
+      checkNoChangesInternal(this._lView, this.exhaustive);
     }
-    this._viewContainerRef = vcRef;
+  }
+
+  attachToViewContainerRef() {
+    if (this._appRef) {
+      throw new RuntimeError(
+        RuntimeErrorCode.VIEW_ALREADY_ATTACHED,
+        ngDevMode && 'This view is already attached directly to the ApplicationRef!',
+      );
+    }
+    this._attachedToViewContainer = true;
   }
 
   detachFromAppRef() {
     this._appRef = null;
-    renderDetachView(this._lView[TVIEW], this._lView);
+    const isRoot = isRootView(this._lView);
+    const declarationContainer = this._lView[DECLARATION_LCONTAINER];
+    if (declarationContainer !== null && !isRoot) {
+      detachMovedView(declarationContainer, this._lView);
+    }
+    detachViewFromDOM(this._lView[TVIEW], this._lView);
   }
 
   attachToAppRef(appRef: ApplicationRef) {
-    if (this._viewContainerRef) {
-      throw new Error('This view is already attached to a ViewContainer!');
+    if (this._attachedToViewContainer) {
+      throw new RuntimeError(
+        RuntimeErrorCode.VIEW_ALREADY_ATTACHED,
+        ngDevMode && 'This view is already attached to a ViewContainer!',
+      );
     }
     this._appRef = appRef;
+    const isRoot = isRootView(this._lView);
+    const declarationContainer = this._lView[DECLARATION_LCONTAINER];
+    if (declarationContainer !== null && !isRoot) {
+      trackMovedView(declarationContainer, this._lView);
+    }
+    updateAncestorTraversalFlagsOnAttach(this._lView);
   }
 }
 
-/** @internal */
-export class RootViewRef<T> extends ViewRef<T> {
-  constructor(public _view: LView) { super(_view); }
-
-  detectChanges(): void { detectChangesInRootView(this._view); }
-
-  checkNoChanges(): void { checkNoChangesInRootView(this._view); }
-
-  get context(): T { return null !; }
+/**
+ * Reports whether the given view is considered dirty according to the different marking mechanisms.
+ */
+export function isViewDirty(view: ViewRef<unknown>): boolean {
+  return requiresRefreshOrTraversal(view._lView) || !!(view._lView[FLAGS] & LViewFlags.Dirty);
 }
 
-function collectNativeNodes(
-    tView: TView, lView: LView, tNode: TNode | null, result: any[],
-    isProjection: boolean = false): any[] {
-  while (tNode !== null) {
-    ngDevMode && assertNodeOfPossibleTypes(
-                     tNode, TNodeType.Element, TNodeType.Container, TNodeType.Projection,
-                     TNodeType.ElementContainer, TNodeType.IcuContainer);
-
-    const lNode = lView[tNode.index];
-    if (lNode !== null) {
-      result.push(unwrapRNode(lNode));
-    }
-
-    // A given lNode can represent either a native node or a LContainer (when it is a host of a
-    // ViewContainerRef). When we find a LContainer we need to descend into it to collect root nodes
-    // from the views in this container.
-    if (isLContainer(lNode)) {
-      for (let i = CONTAINER_HEADER_OFFSET; i < lNode.length; i++) {
-        const lViewInAContainer = lNode[i];
-        const lViewFirstChildTNode = lViewInAContainer[TVIEW].firstChild;
-        if (lViewFirstChildTNode !== null) {
-          collectNativeNodes(
-              lViewInAContainer[TVIEW], lViewInAContainer, lViewFirstChildTNode, result);
-        }
-      }
-    }
-
-    const tNodeType = tNode.type;
-    if (tNodeType === TNodeType.ElementContainer || tNodeType === TNodeType.IcuContainer) {
-      collectNativeNodes(tView, lView, tNode.child, result);
-    } else if (tNodeType === TNodeType.Projection) {
-      const componentView = lView[DECLARATION_COMPONENT_VIEW];
-      const componentHost = componentView[T_HOST] as TElementNode;
-      const parentView = getLViewParent(componentView);
-      let firstProjectedNode: TNode|null =
-          (componentHost.projection as(TNode | null)[])[tNode.projection as number];
-      if (firstProjectedNode !== null && parentView !== null) {
-        collectNativeNodes(parentView[TVIEW], parentView, firstProjectedNode, result, true);
-      }
-    }
-    tNode = isProjection ? tNode.projectionNext : tNode.next;
-  }
-
-  return result;
+export function markForRefresh(view: ViewRef<unknown>): void {
+  // This function is only used by elements where _cdRefInjectingView is the same as _lView
+  markViewForRefresh(view._lView);
 }

@@ -2,35 +2,55 @@
   "name": "@angular/compiler-cli",
   "version": "0.0.0-PLACEHOLDER",
   "description": "Angular - the compiler CLI for Node.js",
-  "main": "index.js",
   "typings": "index.d.ts",
   "bin": {
-    "ivy-ngcc": "./ngcc/main-ivy-ngcc.js",
-    "ngcc": "./ngcc/main-ngcc.js",
-    "ngc": "./src/main.js",
-    "ng-xi18n": "./src/extract_i18n.js"
+    "ngc": "./bundles/src/bin/ngc.js",
+    "ng-xi18n": "./bundles/src/bin/ng_xi18n.js"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./bundles/index.js"
+    },
+    "./package.json": {
+      "default": "./package.json"
+    },
+    "./linker": {
+      "types": "./linker/index.d.ts",
+      "default": "./bundles/linker/index.js"
+    },
+    "./linker/babel": {
+      "types": "./linker/babel/index.d.ts",
+      "default": "./bundles/linker/babel/index.js"
+    },
+    "./private/*": {
+      "types": "./private/*.d.ts",
+      "default": "./bundles/private/*.js"
+    }
   },
   "dependencies": {
-    "reflect-metadata": "^0.1.2",
-    "minimist": "^1.2.0",
-    "canonical-path": "1.0.0",
-    "chokidar": "^3.0.0",
+    "@babel/core": "8.1.5",
+    "@jridgewell/sourcemap-codec": "^1.6.0",
+    "reflect-metadata": "^0.2.0",
+    "chokidar": "^6.0.0",
     "convert-source-map": "^1.5.1",
-    "dependency-graph": "^0.7.2",
-    "fs-extra": "4.0.2",
-    "magic-string": "^0.25.0",
-    "semver": "^6.3.0",
-    "source-map": "^0.6.1",
-    "sourcemap-codec": "^1.4.8",
-    "yargs": "15.3.0"
+    "semver": "^7.0.0",
+    "tslib": "^2.3.0",
+    "yargs": "^18.0.0"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "@types/convert-source-map": "^2.0.0"
   },
   "peerDependencies": {
     "@angular/compiler": "0.0.0-PLACEHOLDER",
-    "tslib": "^1.10.0",
-    "typescript": ">=3.6 <3.9"
+    "typescript": ">=6.0 <6.1"
   },
-  "engines": {
-    "node": ">=10.0"
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
   },
   "repository": {
     "type": "git",
@@ -42,14 +62,14 @@
     "compiler"
   ],
   "license": "MIT",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0 || >=26.0.0"
+  },
   "bugs": {
     "url": "https://github.com/angular/angular/issues"
   },
-  "homepage": "https://github.com/angular/angular/tree/master/packages/compiler-cli",
+  "homepage": "https://github.com/angular/angular/tree/main/packages/compiler-cli",
   "ng-update": {
     "packageGroup": "NG_UPDATE_PACKAGE_GROUP"
-  },
-  "publishConfig": {
-    "registry": "https://wombat-dressing-room.appspot.com"
   }
 }

@@ -1,30 +1,111 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {AbstractType, ApplicationInitStatus, CompilerOptions, Component, Directive, InjectFlags, InjectionToken, Injector, NgModule, NgModuleFactory, NgModuleRef, NgZone, Optional, Pipe, PlatformRef, Provider, SchemaMetadata, SkipSelf, StaticProvider, Type, ɵDepFlags as DepFlags, ɵINJECTOR_SCOPE as INJECTOR_SCOPE, ɵNodeFlags as NodeFlags, ɵclearOverrides as clearOverrides, ɵgetInjectableDef as getInjectableDef, ɵivyEnabled as ivyEnabled, ɵoverrideComponentView as overrideComponentView, ɵoverrideProvider as overrideProvider, ɵstringify as stringify, ɵɵInjectableDef} from '@angular/core';
+// The formatter and CI disagree on how this import statement should be formatted. Both try to keep
+// it on one line, too, which has gotten very hard to read & manage. So disable the formatter for
+// this statement only.
 
-import {AsyncTestCompleter} from './async_test_completer';
-import {ComponentFixture} from './component_fixture';
+import {
+  ApplicationRef,
+  Binding,
+  Component,
+  ɵRender3ComponentFactory as ComponentFactory,
+  ComponentRef,
+  ɵDeferBlockBehavior as DeferBlockBehavior,
+  Directive,
+  DirectiveWithBindings,
+  EnvironmentInjector,
+  ɵflushModuleScopingQueueAsMuchAsPossible as flushModuleScopingQueueAsMuchAsPossible,
+  ɵgetAsyncClassMetadataFn as getAsyncClassMetadataFn,
+  ɵgetComponentDef as getComponentDef,
+  ɵgetDirectiveDef as getDirectiveDef,
+  ɵgetUnknownElementStrictMode as getUnknownElementStrictMode,
+  ɵgetUnknownPropertyStrictMode as getUnknownPropertyStrictMode,
+  ɵinferTagNameFromDefinition as inferTagNameFromDefinition,
+  InjectOptions,
+  Injector,
+  NgModule,
+  ɵRender3NgModuleRef as NgModuleRef,
+  NgZone,
+  Pipe,
+  PlatformRef,
+  ProviderToken,
+  ɵresetCompiledComponents as resetCompiledComponents,
+  runInInjectionContext,
+  ɵsetAllowDuplicateNgModuleIdsForTest as setAllowDuplicateNgModuleIdsForTest,
+  ɵsetUnknownElementStrictMode as setUnknownElementStrictMode,
+  ɵsetUnknownPropertyStrictMode as setUnknownPropertyStrictMode,
+  ɵstringify as stringify,
+  Type,
+  ViewEncapsulation,
+  ɵɵdefineComponent,
+} from '../../src/core';
+
+import {AbstractFixture, ComponentFixture, DirectiveFixture} from './fixture';
 import {MetadataOverride} from './metadata_override';
-import {TestBedRender3, _getTestBedRender3} from './r3_test_bed';
-import {ComponentFixtureAutoDetect, ComponentFixtureNoNgZone, TestBedStatic, TestComponentRenderer, TestModuleMetadata} from './test_bed_common';
-import {TestingCompiler, TestingCompilerFactory} from './test_compiler';
+import {
+  ANIMATIONS_ENABLED_DEFAULT,
+  ComponentFixtureNoNgZone,
+  DEFER_BLOCK_DEFAULT_BEHAVIOR,
+  ModuleTeardownOptions,
+  TEARDOWN_TESTING_MODULE_ON_DESTROY_DEFAULT,
+  TestComponentRenderer,
+  TestEnvironmentOptions,
+  TestModuleMetadata,
+  THROW_ON_UNKNOWN_ELEMENTS_DEFAULT,
+  THROW_ON_UNKNOWN_PROPERTIES_DEFAULT,
+} from './test_bed_common';
+import {TestBedCompiler} from './test_bed_compiler';
 
+/**
+ * Static methods implemented by the `TestBed`.
+ *
+ * @publicApi
+ */
+export interface TestBedStatic extends TestBed {
+  new (...args: any[]): TestBed;
+}
 
-let _nextRootElementId = 0;
+/**
+ * Options that can be configured for a test component.
+ *
+ * @publicApi
+ */
+export interface TestComponentOptions {
+  /** Bindings to apply to the test component. */
+  bindings?: Binding[];
+
+  /**
+   * Whether to infer the tag name of the test component from its selector.
+   * Otherwise `div` will be used as its tag name.
+   */
+  inferTagName?: boolean;
+}
+
+/**
+ * Options that can be configured for a test directive.
+ *
+ * @publicApi 22.2
+ */
+export interface TestDirectiveOptions {
+  tagName?: string;
+
+  /** Bindings to apply to the test directive. */
+  bindings?: Binding[];
+}
 
 /**
  * @publicApi
  */
 export interface TestBed {
-  platform: PlatformRef;
+  get platform(): PlatformRef;
 
-  ngModule: Type<any>|Type<any>[];
+  get ngModule(): Type<any> | Type<any>[];
 
   /**
    * Initialize the environment for testing with a compiler factory, a PlatformRef, and an
@@ -38,56 +119,106 @@ export interface TestBed {
    * '@angular/<platform_name>/testing'.
    */
   initTestEnvironment(
-      ngModule: Type<any>|Type<any>[], platform: PlatformRef, aotSummaries?: () => any[]): void;
+    ngModule: Type<any> | Type<any>[],
+    platform: PlatformRef,
+    options?: TestEnvironmentOptions,
+  ): void;
 
   /**
    * Reset the providers for the test injector.
    */
   resetTestEnvironment(): void;
 
-  resetTestingModule(): void;
+  resetTestingModule(): TestBed;
 
-  configureCompiler(config: {providers?: any[], useJit?: boolean}): void;
+  configureCompiler(config: {providers?: any[]; useJit?: boolean}): void;
 
-  configureTestingModule(moduleDef: TestModuleMetadata): void;
+  configureTestingModule(moduleDef: TestModuleMetadata): TestBed;
 
   compileComponents(): Promise<any>;
 
   inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue?: T, flags?: InjectFlags): T;
+    token: ProviderToken<T>,
+    notFoundValue: undefined,
+    options: InjectOptions & {
+      optional?: false;
+    },
+  ): T;
   inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue: null, flags?: InjectFlags): T
-      |null;
+    token: ProviderToken<T>,
+    notFoundValue: null | undefined,
+    options: InjectOptions,
+  ): T | null;
+  inject<T>(token: ProviderToken<T>, notFoundValue?: T, options?: InjectOptions): T;
 
-  /** @deprecated from v9.0.0 use TestBed.inject */
-  get<T>(token: Type<T>|InjectionToken<T>, notFoundValue?: T, flags?: InjectFlags): any;
-  /** @deprecated from v9.0.0 use TestBed.inject */
-  get(token: any, notFoundValue?: any): any;
+  /**
+   * Runs the given function in the `EnvironmentInjector` context of `TestBed`.
+   *
+   * @see {@link https://angular.dev/api/core/EnvironmentInjector#runInContext}
+   */
+  runInInjectionContext<T>(fn: () => T): T;
 
   execute(tokens: any[], fn: Function, context?: any): any;
 
-  overrideModule(ngModule: Type<any>, override: MetadataOverride<NgModule>): void;
+  overrideModule(ngModule: Type<any>, override: MetadataOverride<NgModule>): TestBed;
 
-  overrideComponent(component: Type<any>, override: MetadataOverride<Component>): void;
+  overrideComponent(component: Type<any>, override: MetadataOverride<Component>): TestBed;
 
-  overrideDirective(directive: Type<any>, override: MetadataOverride<Directive>): void;
+  overrideDirective(directive: Type<any>, override: MetadataOverride<Directive>): TestBed;
 
-  overridePipe(pipe: Type<any>, override: MetadataOverride<Pipe>): void;
+  overridePipe(pipe: Type<any>, override: MetadataOverride<Pipe>): TestBed;
+
+  overrideTemplate(component: Type<any>, template: string): TestBed;
 
   /**
    * Overwrites all providers for the given token with the given provider definition.
    */
-  overrideProvider(token: any, provider: {
-    useFactory: Function,
-    deps: any[],
-  }): void;
-  overrideProvider(token: any, provider: {useValue: any;}): void;
-  overrideProvider(token: any, provider: {useFactory?: Function, useValue?: any, deps?: any[]}):
-      void;
+  overrideProvider(
+    token: any,
+    provider: {useFactory: Function; deps: any[]; multi?: boolean},
+  ): TestBed;
+  overrideProvider(token: any, provider: {useValue: any; multi?: boolean}): TestBed;
+  overrideProvider(
+    token: any,
+    provider: {useFactory?: Function; useValue?: any; deps?: any[]; multi?: boolean},
+  ): TestBed;
 
-  overrideTemplateUsingTestingModule(component: Type<any>, template: string): void;
+  overrideTemplateUsingTestingModule(component: Type<any>, template: string): TestBed;
 
-  createComponent<T>(component: Type<T>): ComponentFixture<T>;
+  createComponent<T>(component: Type<T>, options?: TestComponentOptions): ComponentFixture<T>;
+
+  createDirective<T>(directive: Type<T>, options?: TestDirectiveOptions): DirectiveFixture<T>;
+
+  /**
+   * Returns the most recently created `ComponentFixture`, or throws an error if one has not
+   * yet been created.
+   */
+  getLastFixture<T = unknown>(): ComponentFixture<T>;
+
+  /**
+   * Execute any pending effects.
+   *
+   * @deprecated use `TestBed.tick()` instead
+   */
+  flushEffects(): void;
+
+  /**
+   * Execute any pending work required to synchronize model to the UI.
+   *
+   * @publicApi 20.0
+   */
+  tick(): void;
+}
+
+let _nextRootElementId = 0;
+
+/**
+ * Returns a singleton of the `TestBed` class.
+ *
+ * @publicApi
+ */
+export function getTestBed(): TestBed {
+  return TestBedImpl.INSTANCE;
 }
 
 /**
@@ -95,12 +226,79 @@ export interface TestBed {
  * Configures and initializes environment for unit testing and provides methods for
  * creating components and services in unit tests.
  *
- * `TestBed` is the primary api for writing unit tests for Angular applications and libraries.
- *
- * Note: Use `TestBed` in tests. It will be set to either `TestBedViewEngine` or `TestBedRender3`
- * according to the compiler used.
+ * TestBed is the primary api for writing unit tests for Angular applications and libraries.
  */
-export class TestBedViewEngine implements TestBed {
+export class TestBedImpl implements TestBed {
+  private static _INSTANCE: TestBedImpl | null = null;
+
+  static get INSTANCE(): TestBedImpl {
+    return (TestBedImpl._INSTANCE = TestBedImpl._INSTANCE || new TestBedImpl());
+  }
+
+  /**
+   * Teardown options that have been configured at the environment level.
+   * Used as a fallback if no instance-level options have been provided.
+   */
+  private static _environmentTeardownOptions: ModuleTeardownOptions | undefined;
+
+  /**
+   * "Error on unknown elements" option that has been configured at the environment level.
+   * Used as a fallback if no instance-level option has been provided.
+   */
+  private static _environmentErrorOnUnknownElementsOption: boolean | undefined;
+
+  /**
+   * "Error on unknown properties" option that has been configured at the environment level.
+   * Used as a fallback if no instance-level option has been provided.
+   */
+  private static _environmentErrorOnUnknownPropertiesOption: boolean | undefined;
+
+  /**
+   * Teardown options that have been configured at the `TestBed` instance level.
+   * These options take precedence over the environment-level ones.
+   */
+  private _instanceTeardownOptions: ModuleTeardownOptions | undefined;
+
+  /**
+   * Defer block behavior option that specifies whether defer blocks will be triggered manually
+   * or set to play through.
+   */
+  private _instanceDeferBlockBehavior = DEFER_BLOCK_DEFAULT_BEHAVIOR;
+
+  /**
+   * Animations behavior option that specifies whether animations are enabled or disabled.
+   */
+  private _instanceAnimationsEnabled = ANIMATIONS_ENABLED_DEFAULT;
+
+  /**
+   * "Error on unknown elements" option that has been configured at the `TestBed` instance level.
+   * This option takes precedence over the environment-level one.
+   */
+  private _instanceErrorOnUnknownElementsOption: boolean | undefined;
+
+  /**
+   * "Error on unknown properties" option that has been configured at the `TestBed` instance level.
+   * This option takes precedence over the environment-level one.
+   */
+  private _instanceErrorOnUnknownPropertiesOption: boolean | undefined;
+
+  /**
+   * Stores the previous "Error on unknown elements" option value,
+   * allowing to restore it in the reset testing module logic.
+   */
+  private _previousErrorOnUnknownElementsOption: boolean | undefined;
+
+  /**
+   * Stores the previous "Error on unknown properties" option value,
+   * allowing to restore it in the reset testing module logic.
+   */
+  private _previousErrorOnUnknownPropertiesOption: boolean | undefined;
+
+  /**
+   * Stores the value for `inferTagName` from the testing module.
+   */
+  private _instanceInferTagName: boolean | undefined;
+
   /**
    * Initialize the environment for testing with a compiler factory, a PlatformRef, and an
    * angular module. These are common to every test in the suite.
@@ -111,41 +309,38 @@ export class TestBedViewEngine implements TestBed {
    *
    * Test modules and platforms for individual platforms are available from
    * '@angular/<platform_name>/testing'.
+   *
+   * @publicApi
    */
   static initTestEnvironment(
-      ngModule: Type<any>|Type<any>[], platform: PlatformRef,
-      aotSummaries?: () => any[]): TestBedViewEngine {
-    const testBed = _getTestBedViewEngine();
-    testBed.initTestEnvironment(ngModule, platform, aotSummaries);
+    ngModule: Type<any> | Type<any>[],
+    platform: PlatformRef,
+    options?: TestEnvironmentOptions,
+  ): TestBed {
+    const testBed = TestBedImpl.INSTANCE;
+    testBed.initTestEnvironment(ngModule, platform, options);
     return testBed;
   }
 
   /**
    * Reset the providers for the test injector.
+   *
+   * @publicApi
    */
-  static resetTestEnvironment(): void { _getTestBedViewEngine().resetTestEnvironment(); }
-
-  static resetTestingModule(): TestBedStatic {
-    _getTestBedViewEngine().resetTestingModule();
-    return TestBedViewEngine as any as TestBedStatic;
+  static resetTestEnvironment(): void {
+    TestBedImpl.INSTANCE.resetTestEnvironment();
   }
 
-  /**
-   * Allows overriding default compiler providers and settings
-   * which are defined in test_injector.js
-   */
-  static configureCompiler(config: {providers?: any[]; useJit?: boolean;}): TestBedStatic {
-    _getTestBedViewEngine().configureCompiler(config);
-    return TestBedViewEngine as any as TestBedStatic;
+  static configureCompiler(config: {providers?: any[]; useJit?: boolean}): TestBed {
+    return TestBedImpl.INSTANCE.configureCompiler(config);
   }
 
   /**
    * Allows overriding default providers, directives, pipes, modules of the test injector,
    * which are defined in test_injector.js
    */
-  static configureTestingModule(moduleDef: TestModuleMetadata): TestBedStatic {
-    _getTestBedViewEngine().configureTestingModule(moduleDef);
-    return TestBedViewEngine as any as TestBedStatic;
+  static configureTestingModule(moduleDef: TestModuleMetadata): TestBed {
+    return TestBedImpl.INSTANCE.configureTestingModule(moduleDef);
   }
 
   /**
@@ -153,33 +348,28 @@ export class TestBedViewEngine implements TestBed {
    * It is necessary to call this function
    * as fetching urls is asynchronous.
    */
-  static compileComponents(): Promise<any> { return getTestBed().compileComponents(); }
-
-  static overrideModule(ngModule: Type<any>, override: MetadataOverride<NgModule>): TestBedStatic {
-    _getTestBedViewEngine().overrideModule(ngModule, override);
-    return TestBedViewEngine as any as TestBedStatic;
+  static compileComponents(): Promise<any> {
+    return TestBedImpl.INSTANCE.compileComponents();
   }
 
-  static overrideComponent(component: Type<any>, override: MetadataOverride<Component>):
-      TestBedStatic {
-    _getTestBedViewEngine().overrideComponent(component, override);
-    return TestBedViewEngine as any as TestBedStatic;
+  static overrideModule(ngModule: Type<any>, override: MetadataOverride<NgModule>): TestBed {
+    return TestBedImpl.INSTANCE.overrideModule(ngModule, override);
   }
 
-  static overrideDirective(directive: Type<any>, override: MetadataOverride<Directive>):
-      TestBedStatic {
-    _getTestBedViewEngine().overrideDirective(directive, override);
-    return TestBedViewEngine as any as TestBedStatic;
+  static overrideComponent(component: Type<any>, override: MetadataOverride<Component>): TestBed {
+    return TestBedImpl.INSTANCE.overrideComponent(component, override);
   }
 
-  static overridePipe(pipe: Type<any>, override: MetadataOverride<Pipe>): TestBedStatic {
-    _getTestBedViewEngine().overridePipe(pipe, override);
-    return TestBedViewEngine as any as TestBedStatic;
+  static overrideDirective(directive: Type<any>, override: MetadataOverride<Directive>): TestBed {
+    return TestBedImpl.INSTANCE.overrideDirective(directive, override);
   }
 
-  static overrideTemplate(component: Type<any>, template: string): TestBedStatic {
-    _getTestBedViewEngine().overrideComponent(component, {set: {template, templateUrl: null !}});
-    return TestBedViewEngine as any as TestBedStatic;
+  static overridePipe(pipe: Type<any>, override: MetadataOverride<Pipe>): TestBed {
+    return TestBedImpl.INSTANCE.overridePipe(pipe, override);
+  }
+
+  static overrideTemplate(component: Type<any>, template: string): TestBed {
+    return TestBedImpl.INSTANCE.overrideTemplate(component, template);
   }
 
   /**
@@ -188,88 +378,116 @@ export class TestBedViewEngine implements TestBed {
    *
    * Note: This works for JIT and AOTed components as well.
    */
-  static overrideTemplateUsingTestingModule(component: Type<any>, template: string): TestBedStatic {
-    _getTestBedViewEngine().overrideTemplateUsingTestingModule(component, template);
-    return TestBedViewEngine as any as TestBedStatic;
+  static overrideTemplateUsingTestingModule(component: Type<any>, template: string): TestBed {
+    return TestBedImpl.INSTANCE.overrideTemplateUsingTestingModule(component, template);
+  }
+
+  static overrideProvider(
+    token: any,
+    provider: {
+      useFactory: Function;
+      deps: any[];
+    },
+  ): TestBed;
+  static overrideProvider(token: any, provider: {useValue: any}): TestBed;
+  static overrideProvider(
+    token: any,
+    provider: {
+      useFactory?: Function;
+      useValue?: any;
+      deps?: any[];
+    },
+  ): TestBed {
+    return TestBedImpl.INSTANCE.overrideProvider(token, provider);
+  }
+
+  static inject<T>(
+    token: ProviderToken<T>,
+    notFoundValue: undefined,
+    options: InjectOptions & {
+      optional?: false;
+    },
+  ): T;
+  static inject<T>(
+    token: ProviderToken<T>,
+    notFoundValue: null | undefined,
+    options: InjectOptions,
+  ): T | null;
+  static inject<T>(token: ProviderToken<T>, notFoundValue?: T, options?: InjectOptions): T;
+  static inject<T>(
+    token: ProviderToken<T>,
+    notFoundValue?: T | null,
+    options?: InjectOptions,
+  ): T | null {
+    return TestBedImpl.INSTANCE.inject(token, notFoundValue, options);
   }
 
   /**
-   * Overwrites all providers for the given token with the given provider definition.
+   * Runs the given function in the `EnvironmentInjector` context of `TestBed`.
    *
-   * Note: This works for JIT and AOTed components as well.
+   * @see {@link https://angular.dev/api/core/EnvironmentInjector#runInContext}
    */
-  static overrideProvider(token: any, provider: {
-    useFactory: Function,
-    deps: any[],
-  }): TestBedStatic;
-  static overrideProvider(token: any, provider: {useValue: any;}): TestBedStatic;
-  static overrideProvider(token: any, provider: {
-    useFactory?: Function,
-    useValue?: any,
-    deps?: any[],
-  }): TestBedStatic {
-    _getTestBedViewEngine().overrideProvider(token, provider as any);
-    return TestBedViewEngine as any as TestBedStatic;
+  static runInInjectionContext<T>(fn: () => T): T {
+    return TestBedImpl.INSTANCE.runInInjectionContext(fn);
   }
 
-  static inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue?: T, flags?: InjectFlags): T;
-  static inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue: null, flags?: InjectFlags): T
-      |null;
-  static inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue?: T|null,
-      flags?: InjectFlags): T|null {
-    return _getTestBedViewEngine().inject(token, notFoundValue, flags);
+  static createComponent<T>(
+    component: Type<T>,
+    options?: TestComponentOptions,
+  ): ComponentFixture<T> {
+    return TestBedImpl.INSTANCE.createComponent(component, options);
   }
 
-  /** @deprecated from v9.0.0 use TestBed.inject */
-  static get<T>(token: Type<T>|InjectionToken<T>, notFoundValue?: T, flags?: InjectFlags): any;
+  static createDirective<T>(
+    directive: Type<T>,
+    options?: TestDirectiveOptions,
+  ): DirectiveFixture<T> {
+    return TestBedImpl.INSTANCE.createDirective(directive, options);
+  }
+
+  static getLastFixture<T = unknown>(): ComponentFixture<T> {
+    return TestBedImpl.INSTANCE.getLastFixture();
+  }
+
+  static resetTestingModule(): TestBed {
+    return TestBedImpl.INSTANCE.resetTestingModule();
+  }
+
+  static execute(tokens: any[], fn: Function, context?: any): any {
+    return TestBedImpl.INSTANCE.execute(tokens, fn, context);
+  }
+
+  static get platform(): PlatformRef {
+    return TestBedImpl.INSTANCE.platform;
+  }
+
+  static get ngModule(): Type<any> | Type<any>[] {
+    return TestBedImpl.INSTANCE.ngModule;
+  }
+
+  static flushEffects(): void {
+    return TestBedImpl.INSTANCE.tick();
+  }
+
+  static tick(): void {
+    return TestBedImpl.INSTANCE.tick();
+  }
+
+  // Properties
+
+  platform: PlatformRef = null!;
+  ngModule: Type<any> | Type<any>[] = null!;
+
+  private _compiler: TestBedCompiler | null = null;
+  private _testModuleRef: NgModuleRef<any> | null = null;
+  private _activeFixtures: AbstractFixture<unknown>[] = [];
+
   /**
-   * @deprecated from v9.0.0 use TestBed.inject
-   * @suppress {duplicate}
+   * Internal-only flag to indicate whether a module
+   * scoping queue has been checked and flushed already.
+   * @docs-private
    */
-  static get(token: any, notFoundValue?: any): any;
-  /** @deprecated from v9.0.0 use TestBed.inject */
-  static get(
-      token: any, notFoundValue: any = Injector.THROW_IF_NOT_FOUND,
-      flags: InjectFlags = InjectFlags.Default): any {
-    return _getTestBedViewEngine().inject(token, notFoundValue, flags);
-  }
-
-  static createComponent<T>(component: Type<T>): ComponentFixture<T> {
-    return _getTestBedViewEngine().createComponent(component);
-  }
-
-  private _instantiated: boolean = false;
-
-  private _compiler: TestingCompiler = null !;
-  private _moduleRef: NgModuleRef<any> = null !;
-  private _moduleFactory: NgModuleFactory<any> = null !;
-
-  private _compilerOptions: CompilerOptions[] = [];
-
-  private _moduleOverrides: [Type<any>, MetadataOverride<NgModule>][] = [];
-  private _componentOverrides: [Type<any>, MetadataOverride<Component>][] = [];
-  private _directiveOverrides: [Type<any>, MetadataOverride<Directive>][] = [];
-  private _pipeOverrides: [Type<any>, MetadataOverride<Pipe>][] = [];
-
-  private _providers: Provider[] = [];
-  private _declarations: Array<Type<any>|any[]|any> = [];
-  private _imports: Array<Type<any>|any[]|any> = [];
-  private _schemas: Array<SchemaMetadata|any[]> = [];
-  private _activeFixtures: ComponentFixture<any>[] = [];
-
-  private _testEnvAotSummaries: () => any[] = () => [];
-  private _aotSummaries: Array<() => any[]> = [];
-  private _templateOverrides: Array<{component: Type<any>, templateOf: Type<any>}> = [];
-
-  private _isRoot: boolean = true;
-  private _rootProviderOverrides: Provider[] = [];
-
-  platform: PlatformRef = null !;
-
-  ngModule: Type<any>|Type<any>[] = null !;
+  globalCompilationChecked = false;
 
   /**
    * Initialize the environment for testing with a compiler factory, a PlatformRef, and an
@@ -281,341 +499,531 @@ export class TestBedViewEngine implements TestBed {
    *
    * Test modules and platforms for individual platforms are available from
    * '@angular/<platform_name>/testing'.
+   *
+   * @publicApi
    */
   initTestEnvironment(
-      ngModule: Type<any>|Type<any>[], platform: PlatformRef, aotSummaries?: () => any[]): void {
+    ngModule: Type<any> | Type<any>[],
+    platform: PlatformRef,
+    options?: TestEnvironmentOptions,
+  ): void {
     if (this.platform || this.ngModule) {
       throw new Error('Cannot set base providers because it has already been called');
     }
+
+    TestBedImpl._environmentTeardownOptions = options?.teardown;
+
+    TestBedImpl._environmentErrorOnUnknownElementsOption = options?.errorOnUnknownElements;
+
+    TestBedImpl._environmentErrorOnUnknownPropertiesOption = options?.errorOnUnknownProperties;
+
     this.platform = platform;
     this.ngModule = ngModule;
-    if (aotSummaries) {
-      this._testEnvAotSummaries = aotSummaries;
-    }
+    this._compiler = new TestBedCompiler(this.platform, this.ngModule);
+
+    // TestBed does not have an API which can reliably detect the start of a test, and thus could be
+    // used to track the state of the NgModule registry and reset it correctly. Instead, when we
+    // know we're in a testing scenario, we disable the check for duplicate NgModule registration
+    // completely.
+    setAllowDuplicateNgModuleIdsForTest(true);
   }
 
   /**
    * Reset the providers for the test injector.
+   *
+   * @publicApi
    */
   resetTestEnvironment(): void {
     this.resetTestingModule();
-    this.platform = null !;
-    this.ngModule = null !;
-    this._testEnvAotSummaries = () => [];
+    this._compiler = null;
+    this.platform = null!;
+    this.ngModule = null!;
+    TestBedImpl._environmentTeardownOptions = undefined;
+    setAllowDuplicateNgModuleIdsForTest(false);
   }
 
-  resetTestingModule(): void {
-    clearOverrides();
-    this._aotSummaries = [];
-    this._templateOverrides = [];
-    this._compiler = null !;
-    this._moduleOverrides = [];
-    this._componentOverrides = [];
-    this._directiveOverrides = [];
-    this._pipeOverrides = [];
+  resetTestingModule(): this {
+    this.checkGlobalCompilationFinished();
+    resetCompiledComponents();
+    if (this._compiler !== null) {
+      this.compiler.restoreOriginalState();
+    }
+    this._compiler = new TestBedCompiler(this.platform, this.ngModule);
+    // Restore the previous value of the "error on unknown elements" option
+    setUnknownElementStrictMode(
+      this._previousErrorOnUnknownElementsOption ?? THROW_ON_UNKNOWN_ELEMENTS_DEFAULT,
+    );
+    // Restore the previous value of the "error on unknown properties" option
+    setUnknownPropertyStrictMode(
+      this._previousErrorOnUnknownPropertiesOption ?? THROW_ON_UNKNOWN_PROPERTIES_DEFAULT,
+    );
 
-    this._isRoot = true;
-    this._rootProviderOverrides = [];
-
-    this._moduleRef = null !;
-    this._moduleFactory = null !;
-    this._compilerOptions = [];
-    this._providers = [];
-    this._declarations = [];
-    this._imports = [];
-    this._schemas = [];
-    this._instantiated = false;
-    this._activeFixtures.forEach((fixture) => {
+    // We have to chain a couple of try/finally blocks, because each step can
+    // throw errors and we don't want it to interrupt the next step and we also
+    // want an error to be thrown at the end.
+    try {
+      this.destroyActiveFixtures();
+    } finally {
       try {
-        fixture.destroy();
-      } catch (e) {
-        console.error('Error during cleanup of component', {
-          component: fixture.componentInstance,
-          stacktrace: e,
-        });
+        if (this.shouldTearDownTestingModule()) {
+          this.tearDownTestingModule();
+        }
+      } finally {
+        this._testModuleRef = null;
+        this._instanceTeardownOptions = undefined;
+        this._instanceErrorOnUnknownElementsOption = undefined;
+        this._instanceErrorOnUnknownPropertiesOption = undefined;
+        this._instanceInferTagName = undefined;
+        this._instanceDeferBlockBehavior = DEFER_BLOCK_DEFAULT_BEHAVIOR;
+        this._instanceAnimationsEnabled = ANIMATIONS_ENABLED_DEFAULT;
       }
-    });
-    this._activeFixtures = [];
+    }
+    return this;
   }
 
-  configureCompiler(config: {providers?: any[], useJit?: boolean}): void {
-    this._assertNotInstantiated('TestBed.configureCompiler', 'configure the compiler');
-    this._compilerOptions.push(config);
+  configureCompiler(config: {providers?: any[]; useJit?: boolean}): this {
+    if (config.useJit != null) {
+      throw new Error('JIT compiler is not configurable via TestBed APIs.');
+    }
+
+    if (config.providers !== undefined) {
+      this.compiler.setCompilerProviders(config.providers);
+    }
+    return this;
   }
 
-  configureTestingModule(moduleDef: TestModuleMetadata): void {
-    this._assertNotInstantiated('TestBed.configureTestingModule', 'configure the test module');
-    if (moduleDef.providers) {
-      this._providers.push(...moduleDef.providers);
-    }
-    if (moduleDef.declarations) {
-      this._declarations.push(...moduleDef.declarations);
-    }
-    if (moduleDef.imports) {
-      this._imports.push(...moduleDef.imports);
-    }
-    if (moduleDef.schemas) {
-      this._schemas.push(...moduleDef.schemas);
-    }
-    if (moduleDef.aotSummaries) {
-      this._aotSummaries.push(moduleDef.aotSummaries);
-    }
+  configureTestingModule(moduleDef: TestModuleMetadata): this {
+    this.assertNotInstantiated('TestBed.configureTestingModule', 'configure the test module');
+
+    // Trigger module scoping queue flush before executing other TestBed operations in a test.
+    // This is needed for the first test invocation to ensure that globally declared modules have
+    // their components scoped properly. See the `checkGlobalCompilationFinished` function
+    // description for additional info.
+    this.checkGlobalCompilationFinished();
+
+    // Always re-assign the options, even if they're undefined.
+    // This ensures that we don't carry them between tests.
+    this._instanceTeardownOptions = moduleDef.teardown;
+    this._instanceErrorOnUnknownElementsOption = moduleDef.errorOnUnknownElements;
+    this._instanceErrorOnUnknownPropertiesOption = moduleDef.errorOnUnknownProperties;
+    this._instanceInferTagName = moduleDef.inferTagName;
+    this._instanceDeferBlockBehavior = moduleDef.deferBlockBehavior ?? DEFER_BLOCK_DEFAULT_BEHAVIOR;
+    this._instanceAnimationsEnabled = moduleDef.animationsEnabled ?? ANIMATIONS_ENABLED_DEFAULT;
+    // Store the current value of the strict mode option,
+    // so we can restore it later
+    this._previousErrorOnUnknownElementsOption = getUnknownElementStrictMode();
+    setUnknownElementStrictMode(this.shouldThrowErrorOnUnknownElements());
+    this._previousErrorOnUnknownPropertiesOption = getUnknownPropertyStrictMode();
+    setUnknownPropertyStrictMode(this.shouldThrowErrorOnUnknownProperties());
+    this.compiler.configureTestingModule(moduleDef);
+    return this;
   }
 
   compileComponents(): Promise<any> {
-    if (this._moduleFactory || this._instantiated) {
-      return Promise.resolve(null);
-    }
-
-    const moduleType = this._createCompilerAndModule();
-    return this._compiler.compileModuleAndAllComponentsAsync(moduleType)
-        .then((moduleAndComponentFactories) => {
-          this._moduleFactory = moduleAndComponentFactories.ngModuleFactory;
-        });
-  }
-
-  private _initIfNeeded(): void {
-    if (this._instantiated) {
-      return;
-    }
-    if (!this._moduleFactory) {
-      try {
-        const moduleType = this._createCompilerAndModule();
-        this._moduleFactory =
-            this._compiler.compileModuleAndAllComponentsSync(moduleType).ngModuleFactory;
-      } catch (e) {
-        const errorCompType = this._compiler.getComponentFromError(e);
-        if (errorCompType) {
-          throw new Error(
-              `This test module uses the component ${stringify(errorCompType)} which is using a "templateUrl" or "styleUrls", but they were never compiled. ` +
-              `Please call "TestBed.compileComponents" before your test.`);
-        } else {
-          throw e;
-        }
-      }
-    }
-    for (const {component, templateOf} of this._templateOverrides) {
-      const compFactory = this._compiler.getComponentFactory(templateOf);
-      overrideComponentView(component, compFactory);
-    }
-
-    const ngZone =
-        new NgZone({enableLongStackTrace: true, shouldCoalesceEventChangeDetection: false});
-    const providers: StaticProvider[] = [{provide: NgZone, useValue: ngZone}];
-    const ngZoneInjector = Injector.create({
-      providers: providers,
-      parent: this.platform.injector,
-      name: this._moduleFactory.moduleType.name
-    });
-    this._moduleRef = this._moduleFactory.create(ngZoneInjector);
-    // ApplicationInitStatus.runInitializers() is marked @internal to core. So casting to any
-    // before accessing it.
-    (this._moduleRef.injector.get(ApplicationInitStatus) as any).runInitializers();
-    this._instantiated = true;
-  }
-
-  private _createCompilerAndModule(): Type<any> {
-    const providers = this._providers.concat([{provide: TestBed, useValue: this}]);
-    const declarations =
-        [...this._declarations, ...this._templateOverrides.map(entry => entry.templateOf)];
-
-    const rootScopeImports = [];
-    const rootProviderOverrides = this._rootProviderOverrides;
-    if (this._isRoot) {
-      @NgModule({
-        providers: [
-          ...rootProviderOverrides,
-        ],
-        jit: true,
-      })
-      class RootScopeModule {
-      }
-      rootScopeImports.push(RootScopeModule);
-    }
-    providers.push({provide: INJECTOR_SCOPE, useValue: this._isRoot ? 'root' : null});
-
-    const imports = [rootScopeImports, this.ngModule, this._imports];
-    const schemas = this._schemas;
-
-    @NgModule({providers, declarations, imports, schemas, jit: true})
-    class DynamicTestModule {
-    }
-
-    const compilerFactory = this.platform.injector.get(TestingCompilerFactory);
-    this._compiler = compilerFactory.createTestingCompiler(this._compilerOptions);
-    for (const summary of [this._testEnvAotSummaries, ...this._aotSummaries]) {
-      this._compiler.loadAotSummaries(summary);
-    }
-    this._moduleOverrides.forEach((entry) => this._compiler.overrideModule(entry[0], entry[1]));
-    this._componentOverrides.forEach(
-        (entry) => this._compiler.overrideComponent(entry[0], entry[1]));
-    this._directiveOverrides.forEach(
-        (entry) => this._compiler.overrideDirective(entry[0], entry[1]));
-    this._pipeOverrides.forEach((entry) => this._compiler.overridePipe(entry[0], entry[1]));
-    return DynamicTestModule;
-  }
-
-  private _assertNotInstantiated(methodName: string, methodDescription: string) {
-    if (this._instantiated) {
-      throw new Error(
-          `Cannot ${methodDescription} when the test module has already been instantiated. ` +
-          `Make sure you are not using \`inject\` before \`${methodName}\`.`);
-    }
+    return this.compiler.compileComponents();
   }
 
   inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue?: T, flags?: InjectFlags): T;
-  inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue: null, flags?: InjectFlags): T
-      |null;
-  inject<T>(
-      token: Type<T>|InjectionToken<T>|AbstractType<T>, notFoundValue?: T|null,
-      flags?: InjectFlags): T|null {
-    this._initIfNeeded();
-    if (token as unknown === TestBed) {
+    token: ProviderToken<T>,
+    notFoundValue: undefined,
+    options: InjectOptions & {
+      optional: true;
+    },
+  ): T | null;
+  inject<T>(token: ProviderToken<T>, notFoundValue?: T, options?: InjectOptions): T;
+  inject<T>(token: ProviderToken<T>, notFoundValue: null, options?: InjectOptions): T | null;
+  inject<T>(token: ProviderToken<T>, notFoundValue?: T | null, options?: InjectOptions): T | null {
+    if ((token as unknown) === TestBed) {
       return this as any;
     }
-    // Tests can inject things from the ng module and from the compiler,
-    // but the ng module can't inject things from the compiler and vice versa.
-    const UNDEFINED = {};
-    const result = this._moduleRef.injector.get(token, UNDEFINED, flags);
-    return result === UNDEFINED ? this._compiler.injector.get(token, notFoundValue, flags) as any :
-                                  result;
+    const UNDEFINED = {} as unknown as T;
+    const result = this.testModuleRef.injector.get(token, UNDEFINED, options);
+    return result === UNDEFINED
+      ? (this.compiler.injector.get(token, notFoundValue, options) as any)
+      : result;
   }
 
-  /** @deprecated from v9.0.0 use TestBed.inject */
-  get<T>(token: Type<T>|InjectionToken<T>, notFoundValue?: T, flags?: InjectFlags): any;
-  /** @deprecated from v9.0.0 use TestBed.inject */
-  get(token: any, notFoundValue?: any): any;
-  /** @deprecated from v9.0.0 use TestBed.inject */
-  get(token: any, notFoundValue: any = Injector.THROW_IF_NOT_FOUND,
-      flags: InjectFlags = InjectFlags.Default): any {
-    return this.inject(token, notFoundValue, flags);
+  runInInjectionContext<T>(fn: () => T): T {
+    return runInInjectionContext(this.inject(EnvironmentInjector), fn);
   }
 
   execute(tokens: any[], fn: Function, context?: any): any {
-    this._initIfNeeded();
-    const params = tokens.map(t => this.inject(t));
+    const params = tokens.map((t) => this.inject(t));
     return fn.apply(context, params);
   }
 
-  overrideModule(ngModule: Type<any>, override: MetadataOverride<NgModule>): void {
-    this._assertNotInstantiated('overrideModule', 'override module metadata');
-    this._moduleOverrides.push([ngModule, override]);
+  overrideModule(ngModule: Type<any>, override: MetadataOverride<NgModule>): this {
+    this.assertNotInstantiated('overrideModule', 'override module metadata');
+    this.compiler.overrideModule(ngModule, override);
+    return this;
   }
 
-  overrideComponent(component: Type<any>, override: MetadataOverride<Component>): void {
-    this._assertNotInstantiated('overrideComponent', 'override component metadata');
-    this._componentOverrides.push([component, override]);
+  overrideComponent(component: Type<any>, override: MetadataOverride<Component>): this {
+    this.assertNotInstantiated('overrideComponent', 'override component metadata');
+    this.compiler.overrideComponent(component, override);
+    return this;
   }
 
-  overrideDirective(directive: Type<any>, override: MetadataOverride<Directive>): void {
-    this._assertNotInstantiated('overrideDirective', 'override directive metadata');
-    this._directiveOverrides.push([directive, override]);
+  overrideTemplateUsingTestingModule(component: Type<any>, template: string): this {
+    this.assertNotInstantiated(
+      'TestBed.overrideTemplateUsingTestingModule',
+      'Cannot override template when the test module has already been instantiated',
+    );
+    this.compiler.overrideTemplateUsingTestingModule(component, template);
+    return this;
   }
 
-  overridePipe(pipe: Type<any>, override: MetadataOverride<Pipe>): void {
-    this._assertNotInstantiated('overridePipe', 'override pipe metadata');
-    this._pipeOverrides.push([pipe, override]);
+  overrideDirective(directive: Type<any>, override: MetadataOverride<Directive>): this {
+    this.assertNotInstantiated('overrideDirective', 'override directive metadata');
+    this.compiler.overrideDirective(directive, override);
+    return this;
+  }
+
+  overridePipe(pipe: Type<any>, override: MetadataOverride<Pipe>): this {
+    this.assertNotInstantiated('overridePipe', 'override pipe metadata');
+    this.compiler.overridePipe(pipe, override);
+    return this;
   }
 
   /**
    * Overwrites all providers for the given token with the given provider definition.
    */
-  overrideProvider(token: any, provider: {
-    useFactory: Function,
-    deps: any[],
-  }): void;
-  overrideProvider(token: any, provider: {useValue: any;}): void;
-  overrideProvider(token: any, provider: {useFactory?: Function, useValue?: any, deps?: any[]}):
-      void {
-    this.overrideProviderImpl(token, provider);
+  overrideProvider(
+    token: any,
+    provider: {useFactory?: Function; useValue?: any; deps?: any[]},
+  ): this {
+    this.assertNotInstantiated('overrideProvider', 'override provider');
+    this.compiler.overrideProvider(token, provider);
+    return this;
   }
 
-  private overrideProviderImpl(
-      token: any, provider: {
-        useFactory?: Function,
-        useValue?: any,
-        deps?: any[],
-      },
-      deprecated = false): void {
-    let def: ɵɵInjectableDef<any>|null = null;
-    if (typeof token !== 'string' && (def = getInjectableDef(token)) && def.providedIn === 'root') {
-      if (provider.useFactory) {
-        this._rootProviderOverrides.push(
-            {provide: token, useFactory: provider.useFactory, deps: provider.deps || []});
-      } else {
-        this._rootProviderOverrides.push({provide: token, useValue: provider.useValue});
-      }
-    }
-    let flags: NodeFlags = 0;
-    let value: any;
-    if (provider.useFactory) {
-      flags |= NodeFlags.TypeFactoryProvider;
-      value = provider.useFactory;
-    } else {
-      flags |= NodeFlags.TypeValueProvider;
-      value = provider.useValue;
-    }
-    const deps = (provider.deps || []).map((dep) => {
-      let depFlags: DepFlags = DepFlags.None;
-      let depToken: any;
-      if (Array.isArray(dep)) {
-        dep.forEach((entry: any) => {
-          if (entry instanceof Optional) {
-            depFlags |= DepFlags.Optional;
-          } else if (entry instanceof SkipSelf) {
-            depFlags |= DepFlags.SkipSelf;
-          } else {
-            depToken = entry;
-          }
-        });
-      } else {
-        depToken = dep;
-      }
-      return [depFlags, depToken];
-    });
-    overrideProvider({token, flags, deps, value, deprecatedBehavior: deprecated});
+  overrideTemplate(component: Type<any>, template: string): TestBed {
+    return this.overrideComponent(component, {set: {template, templateUrl: null!}});
   }
 
-  overrideTemplateUsingTestingModule(component: Type<any>, template: string) {
-    this._assertNotInstantiated('overrideTemplateUsingTestingModule', 'override template');
+  createComponent<T>(type: Type<T>, options?: TestComponentOptions): ComponentFixture<T> {
+    // Note: injecting the renderer before accessing the definition appears to be load-bearing.
+    const renderer = this.inject(TestComponentRenderer);
+    const componentDef = getComponentDef(type);
 
-    @Component({selector: 'empty', template, jit: true})
-    class OverrideComponent {
-    }
-
-    this._templateOverrides.push({component, templateOf: OverrideComponent});
-  }
-
-  createComponent<T>(component: Type<T>): ComponentFixture<T> {
-    this._initIfNeeded();
-    const componentFactory = this._compiler.getComponentFactory(component);
-
-    if (!componentFactory) {
+    if (!componentDef) {
       throw new Error(
-          `Cannot create the component ${stringify(component)} as it was not imported into the testing module!`);
+        getAsyncClassMetadataFn(type)
+          ? `Component '${type.name}' has unresolved metadata. ` +
+              `Please call \`await TestBed.compileComponents()\` before running this test.`
+          : `It looks like '${stringify(type)}' has not been compiled.`,
+      );
     }
 
-    // TODO: Don't cast as `InjectionToken<boolean>`, declared type is boolean[]
-    const noNgZone = this.inject(ComponentFixtureNoNgZone as InjectionToken<boolean>, false);
-    // TODO: Don't cast as `InjectionToken<boolean>`, declared type is boolean[]
-    const autoDetect: boolean =
-        this.inject(ComponentFixtureAutoDetect as InjectionToken<boolean>, false);
-    const ngZone: NgZone|null = noNgZone ? null : this.inject(NgZone, null);
-    const testComponentRenderer: TestComponentRenderer = this.inject(TestComponentRenderer);
-    const rootElId = `root${_nextRootElementId++}`;
-    testComponentRenderer.insertRootElement(rootElId);
-
-    const initComponent = () => {
-      const componentRef =
-          componentFactory.create(Injector.NULL, [], `#${rootElId}`, this._moduleRef);
-      return new ComponentFixture<T>(componentRef, ngZone, autoDetect);
+    const shouldInferTagName = options?.inferTagName ?? this._instanceInferTagName ?? false;
+    const tagName = shouldInferTagName ? inferTagNameFromDefinition(componentDef) : null;
+    const noNgZone = this.inject(ComponentFixtureNoNgZone, false);
+    const ngZone = noNgZone ? null : this.inject(NgZone, null);
+    const init = () => {
+      const ref = this.createComponentRef(type, tagName, renderer, options?.bindings);
+      const fixture = this.runInInjectionContext(() => new ComponentFixture(ref));
+      this._activeFixtures.push(fixture);
+      return fixture;
     };
 
-    const fixture = !ngZone ? initComponent() : ngZone.run(initComponent);
-    this._activeFixtures.push(fixture);
-    return fixture;
+    return ngZone ? ngZone.run(init) : init();
+  }
+
+  createDirective<T>(type: Type<T>, options?: TestDirectiveOptions): DirectiveFixture<T> {
+    const renderer = this.inject(TestComponentRenderer);
+    const directiveDef = getDirectiveDef(type);
+
+    if (!directiveDef) {
+      throw new Error(`It looks like '${stringify(type)}' has not been compiled.`);
+    }
+
+    let tagName = options?.tagName;
+
+    if (!tagName) {
+      let tagNameFromSelectors: string | undefined;
+
+      for (const [currentTagName] of directiveDef.selectors) {
+        if (currentTagName) {
+          if (tagNameFromSelectors && currentTagName !== tagNameFromSelectors) {
+            const allTagNames = directiveDef.selectors
+              .filter((selector) => selector[0])
+              .map((selector) => selector[0])
+              .join(', ');
+
+            throw new Error(
+              `Directive ${stringify(type)} specifies multiple tag names in its selector ` +
+                `(${allTagNames}). Specify which tag name should be used via the \`tagName\` ` +
+                `key in the options parameter.`,
+            );
+          }
+          tagNameFromSelectors = currentTagName as string;
+        }
+      }
+
+      tagName = tagNameFromSelectors;
+    }
+
+    if (!tagName) {
+      throw new Error(
+        `Cannot determine tag name for ${stringify(type)}, because one was not set in ` +
+          `the options object and the selector for ${stringify(type)} does not ` +
+          `include a tag name. Specify which tag name should be used via the \`tagName\` ` +
+          `key in the options parameter.`,
+      );
+    }
+
+    const noNgZone = this.inject(ComponentFixtureNoNgZone, false);
+    const ngZone = noNgZone ? null : this.inject(NgZone, null);
+    const init = () => {
+      const hostRef = this.createComponentRef(
+        DirectiveTestHost,
+        tagName,
+        renderer,
+        undefined,
+        [
+          options?.bindings
+            ? {
+                type,
+                bindings: options.bindings,
+              }
+            : type,
+        ],
+        true,
+      );
+      const fixture = this.runInInjectionContext(
+        () => new DirectiveFixture(hostRef, hostRef.injector.get(type, null, {self: true})!),
+      );
+      this._activeFixtures.push(fixture);
+      return fixture;
+    };
+
+    return ngZone ? ngZone.run(init) : init();
+  }
+
+  getLastFixture<T = unknown>(): ComponentFixture<T> {
+    for (let i = this._activeFixtures.length - 1; i > -1; i--) {
+      const fixture = this._activeFixtures[i];
+
+      if (fixture instanceof ComponentFixture) {
+        return fixture as ComponentFixture<T>;
+      }
+    }
+
+    throw new Error('No fixture has been created yet.');
+  }
+
+  /**
+   * @internal strip this from published d.ts files due to
+   * https://github.com/microsoft/TypeScript/issues/36216
+   */
+  private get compiler(): TestBedCompiler {
+    if (this._compiler === null) {
+      throw new Error(`Need to call TestBed.initTestEnvironment() first`);
+    }
+    return this._compiler;
+  }
+
+  /**
+   * @internal strip this from published d.ts files due to
+   * https://github.com/microsoft/TypeScript/issues/36216
+   */
+  private get testModuleRef(): NgModuleRef<any> {
+    if (this._testModuleRef === null) {
+      this._testModuleRef = this.compiler.finalize();
+    }
+    return this._testModuleRef;
+  }
+
+  private assertNotInstantiated(methodName: string, methodDescription: string) {
+    if (this._testModuleRef !== null) {
+      throw new Error(
+        `Cannot ${methodDescription} when the test module has already been instantiated. ` +
+          `Make sure you are not using \`inject\` before \`${methodName}\`.`,
+      );
+    }
+  }
+
+  /**
+   * Check whether the module scoping queue should be flushed, and flush it if needed.
+   *
+   * When the TestBed is reset, it clears the JIT module compilation queue, cancelling any
+   * in-progress module compilation. This creates a potential hazard - the very first time the
+   * TestBed is initialized (or if it's reset without being initialized), there may be pending
+   * compilations of modules declared in global scope. These compilations should be finished.
+   *
+   * To ensure that globally declared modules have their components scoped properly, this function
+   * is called whenever TestBed is initialized or reset. The _first_ time that this happens, prior
+   * to any other operations, the scoping queue is flushed.
+   */
+  private checkGlobalCompilationFinished(): void {
+    // Checking _testNgModuleRef is null should not be necessary, but is left in as an additional
+    // guard that compilations queued in tests (after instantiation) are never flushed accidentally.
+    if (!this.globalCompilationChecked && this._testModuleRef === null) {
+      flushModuleScopingQueueAsMuchAsPossible();
+    }
+    this.globalCompilationChecked = true;
+  }
+
+  private createComponentRef<T>(
+    type: Type<T>,
+    tagName: string | null,
+    renderer: TestComponentRenderer,
+    rootTypeBindings?: Binding[],
+    directives?: (Type<unknown> | DirectiveWithBindings<unknown>)[],
+    allowNonStandaloneDirectives?: boolean,
+  ) {
+    const rootElId = `root${_nextRootElementId++}`;
+    renderer.insertRootElement(rootElId, tagName ?? undefined);
+    const factory = new ComponentFactory(getComponentDef(type)!);
+
+    return factory.create(
+      Injector.NULL,
+      [],
+      `#${rootElId}`,
+      this.testModuleRef,
+      directives,
+      rootTypeBindings,
+      undefined,
+      allowNonStandaloneDirectives,
+    ) as ComponentRef<T>;
+  }
+
+  private destroyActiveFixtures(): void {
+    let errorCount = 0;
+    this._activeFixtures.forEach((fixture) => {
+      try {
+        fixture.destroy();
+      } catch (e) {
+        errorCount++;
+
+        if (fixture instanceof ComponentFixture) {
+          console.error('Error during cleanup of component', {
+            component: fixture.componentInstance,
+            stacktrace: e,
+          });
+        } else if (fixture instanceof DirectiveFixture) {
+          console.error('Error during cleanup of directive', {
+            component: fixture.directiveInstance,
+            stacktrace: e,
+          });
+        } else {
+          console.error('Error during cleanup of fixture', e);
+        }
+      }
+    });
+    this._activeFixtures = [];
+
+    if (errorCount > 0 && this.shouldRethrowTeardownErrors()) {
+      throw Error(
+        `${errorCount} ${errorCount === 1 ? 'fixture' : 'fixtures'} ` +
+          `threw errors during cleanup`,
+      );
+    }
+  }
+
+  shouldRethrowTeardownErrors(): boolean {
+    const instanceOptions = this._instanceTeardownOptions;
+    const environmentOptions = TestBedImpl._environmentTeardownOptions;
+
+    // If the new teardown behavior hasn't been configured, preserve the old behavior.
+    if (!instanceOptions && !environmentOptions) {
+      return TEARDOWN_TESTING_MODULE_ON_DESTROY_DEFAULT;
+    }
+
+    // Otherwise use the configured behavior or default to rethrowing.
+    return (
+      instanceOptions?.rethrowErrors ??
+      environmentOptions?.rethrowErrors ??
+      this.shouldTearDownTestingModule()
+    );
+  }
+
+  shouldThrowErrorOnUnknownElements(): boolean {
+    // Check if a configuration has been provided to throw when an unknown element is found
+    return (
+      this._instanceErrorOnUnknownElementsOption ??
+      TestBedImpl._environmentErrorOnUnknownElementsOption ??
+      THROW_ON_UNKNOWN_ELEMENTS_DEFAULT
+    );
+  }
+
+  shouldThrowErrorOnUnknownProperties(): boolean {
+    // Check if a configuration has been provided to throw when an unknown property is found
+    return (
+      this._instanceErrorOnUnknownPropertiesOption ??
+      TestBedImpl._environmentErrorOnUnknownPropertiesOption ??
+      THROW_ON_UNKNOWN_PROPERTIES_DEFAULT
+    );
+  }
+
+  shouldTearDownTestingModule(): boolean {
+    return (
+      this._instanceTeardownOptions?.destroyAfterEach ??
+      TestBedImpl._environmentTeardownOptions?.destroyAfterEach ??
+      TEARDOWN_TESTING_MODULE_ON_DESTROY_DEFAULT
+    );
+  }
+
+  getDeferBlockBehavior(): DeferBlockBehavior {
+    return this._instanceDeferBlockBehavior;
+  }
+
+  getAnimationsEnabled(): boolean {
+    return this._instanceAnimationsEnabled;
+  }
+
+  tearDownTestingModule() {
+    // If the module ref has already been destroyed, we won't be able to get a test renderer.
+    if (this._testModuleRef === null) {
+      return;
+    }
+    // Resolve the renderer ahead of time, because we want to remove the root elements as the very
+    // last step, but the injector will be destroyed as a part of the module ref destruction.
+    const testRenderer = this.inject(TestComponentRenderer);
+    try {
+      this._testModuleRef.destroy();
+    } catch (e) {
+      if (this.shouldRethrowTeardownErrors()) {
+        throw e;
+      } else {
+        console.error('Error during cleanup of a testing module', {
+          component: this._testModuleRef.instance,
+          stacktrace: e,
+        });
+      }
+    } finally {
+      testRenderer.removeAllRootElements?.();
+    }
+  }
+
+  /**
+   * Execute any pending effects by executing any pending work required to synchronize model to the UI.
+   *
+   * @deprecated use `TestBed.tick()` instead
+   */
+  flushEffects(): void {
+    this.tick();
+  }
+
+  /**
+   * Execute any pending work required to synchronize model to the UI.
+   *
+   * @publicApi
+   */
+  tick(): void {
+    const appRef = this.inject(ApplicationRef);
+    try {
+      // TODO(atscott): ApplicationRef.tick should set includeAllTestViews to true itself rather than doing this here and in ComponentFixture
+      // The behavior should be that TestBed.tick, ComponentFixture.detectChanges, and ApplicationRef.tick all result in the test fixtures
+      // getting synchronized, regardless of whether they are autoDetect: true.
+      // Automatic scheduling (zone or zoneless) will call _tick which will _not_ include fixtures with autoDetect: false
+      // If this does get changed, we will need a new flag for the scheduler to use to omit the microtask scheduling
+      // from a tick initiated by tests.
+      (appRef as any).includeAllTestViews = true;
+      appRef.tick();
+    } finally {
+      (appRef as any).includeAllTestViews = false;
+    }
   }
 }
 
@@ -626,35 +1034,19 @@ export class TestBedViewEngine implements TestBed {
  *
  * `TestBed` is the primary api for writing unit tests for Angular applications and libraries.
  *
- * Note: Use `TestBed` in tests. It will be set to either `TestBedViewEngine` or `TestBedRender3`
- * according to the compiler used.
- *
  * @publicApi
  */
-export const TestBed: TestBedStatic =
-    ivyEnabled ? TestBedRender3 as any as TestBedStatic : TestBedViewEngine as any as TestBedStatic;
+export const TestBed: TestBedStatic = TestBedImpl;
 
 /**
- * Returns a singleton of the applicable `TestBed`.
- *
- * It will be either an instance of `TestBedViewEngine` or `TestBedRender3`.
- *
- * @publicApi
- */
-export const getTestBed: () => TestBed = ivyEnabled ? _getTestBedRender3 : _getTestBedViewEngine;
-
-let testBed: TestBedViewEngine;
-
-function _getTestBedViewEngine(): TestBedViewEngine {
-  return testBed = testBed || new TestBedViewEngine();
-}
-
-/**
- * Allows injecting dependencies in `beforeEach()` and `it()`.
+ * Allows injecting dependencies in `beforeEach()` and `it()`. Note: this function
+ * (imported from the `@angular/core/testing` package) can **only** be used to inject dependencies
+ * in tests. To inject dependencies in your application code, use the [`inject`](api/core/inject)
+ * function from the `@angular/core` package instead.
  *
  * Example:
  *
- * ```
+ * ```ts
  * beforeEach(inject([Dependency, AClass], (dep, object) => {
  *   // some code that uses `dep` and `object`
  *   // ...
@@ -666,30 +1058,14 @@ function _getTestBedViewEngine(): TestBedViewEngine {
  * })
  * ```
  *
- * Notes:
- * - inject is currently a function because of some Traceur limitation the syntax should
- * eventually
- *   becomes `it('...', @Inject (object: AClass, async: AsyncTestCompleter) => { ... });`
- *
  * @publicApi
  */
 export function inject(tokens: any[], fn: Function): () => any {
-  const testBed = getTestBed();
-  if (tokens.indexOf(AsyncTestCompleter) >= 0) {
-    // Not using an arrow function to preserve context passed from call site
-    return function(this: unknown) {
-      // Return an async test method that returns a Promise if AsyncTestCompleter is one of
-      // the injected tokens.
-      return testBed.compileComponents().then(() => {
-        const completer = testBed.inject(AsyncTestCompleter);
-        testBed.execute(tokens, fn, this);
-        return completer.promise;
-      });
-    };
-  } else {
-    // Not using an arrow function to preserve context passed from call site
-    return function(this: unknown) { return testBed.execute(tokens, fn, this); };
-  }
+  const testBed = TestBedImpl.INSTANCE;
+  // Not using an arrow function to preserve context passed from call site
+  return function (this: unknown) {
+    return testBed.execute(tokens, fn, this);
+  };
 }
 
 /**
@@ -701,14 +1077,14 @@ export class InjectSetupWrapper {
   private _addModule() {
     const moduleDef = this._moduleDef();
     if (moduleDef) {
-      getTestBed().configureTestingModule(moduleDef);
+      TestBedImpl.configureTestingModule(moduleDef);
     }
   }
 
   inject(tokens: any[], fn: Function): () => any {
     const self = this;
     // Not using an arrow function to preserve context passed from call site
-    return function(this: unknown) {
+    return function (this: unknown) {
       self._addModule();
       return inject(tokens, fn).call(this);
     };
@@ -720,12 +1096,14 @@ export class InjectSetupWrapper {
  */
 export function withModule(moduleDef: TestModuleMetadata): InjectSetupWrapper;
 export function withModule(moduleDef: TestModuleMetadata, fn: Function): () => any;
-export function withModule(moduleDef: TestModuleMetadata, fn?: Function | null): (() => any)|
-    InjectSetupWrapper {
+export function withModule(
+  moduleDef: TestModuleMetadata,
+  fn?: Function | null,
+): (() => any) | InjectSetupWrapper {
   if (fn) {
     // Not using an arrow function to preserve context passed from call site
-    return function(this: unknown) {
-      const testBed = getTestBed();
+    return function (this: unknown) {
+      const testBed = TestBedImpl.INSTANCE;
       if (moduleDef) {
         testBed.configureTestingModule(moduleDef);
       }
@@ -733,4 +1111,18 @@ export function withModule(moduleDef: TestModuleMetadata, fn?: Function | null):
     };
   }
   return new InjectSetupWrapper(() => moduleDef);
+}
+
+/** Host component used when creating directives during tests. */
+class DirectiveTestHost {
+  static ɵfac = () => new DirectiveTestHost();
+  static ɵcmp = ɵɵdefineComponent({
+    type: DirectiveTestHost,
+    // Set an attribute on the selector so we don't trigger component ID conflict warnings.
+    selectors: [['div', 'ng-directive-test-component', '']],
+    decls: 0,
+    vars: 0,
+    template: () => {},
+    encapsulation: ViewEncapsulation.None,
+  });
 }

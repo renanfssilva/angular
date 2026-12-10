@@ -1,29 +1,40 @@
-load("//tools:defaults.bzl", "pkg_npm", "ts_library")
+load("//packages/common/locales:index.bzl", "LOCALES", "generate_all_locale_files", "generate_closure_locale_file")
+load("//tools:defaults.bzl", "npm_package", "ts_project")
 
 package(default_visibility = ["//visibility:public"])
 
-ts_library(
+# This generates the `closure-locale.ts` file through the `generate-locales` tool. Since
+# the base locale file is checked-in for Google3, it is additionally stored in a golden location.
+generate_closure_locale_file(
+    name = "closure_locale_file",
+    src = "closure-locale.ts",
+)
+
+generate_all_locale_files(
+    name = "locale_files",
+)
+
+ts_project(
     name = "locales",
-    srcs = glob(
-        ["**/*.ts"],
+    # TODO(devversion): Remove glob for checked-in legacy locale files that haven't been
+    # removed in the past (when CLDR has been updated). These can be removed in a major.
+    srcs = [file for l in LOCALES for file in [
+        "%s.ts" % l,
+        "extra/%s.ts" % l,
+    ]] + glob(
+        [
+            "*.ts",
+            "extra/*.ts",
+        ],
         exclude = ["closure-locale.ts"],
     ),
 )
 
-pkg_npm(
-    name = "package",
-    srcs = glob(["global/*.js"]) + ["package.json"],
-    substitutions = {
-        # Workaround for `.d.ts`` containing `/// <amd-module .../>`
-        # which are generated in TypeScript v2.9, but not before.
-        "/// <amd-module name=.*/>": "",
-        # Workaround for https://github.com/angular/angular/issues/23217
-        # Webpack will detect that the UMD outputs from TypeScript pass the
-        # `require` function into the module, and cannot accurately track
-        # dependencies in case require was called.
-        # We don't actually import anything in the locale code so we can
-        # null out the require reference passed into the module.
-        "factory\(require, exports\)": "factory(null, exports)",
-    },
-    deps = [":locales"],
+npm_package(
+    # TODO(devversion): Remove glob for checked-in legacy locale files that haven't been
+    # removed in the past (when CLDR has been updated). These can be removed in a major.
+    srcs = ["global/%s.js" % l for l in LOCALES] + [
+        ":locales",
+        ":locales_types",
+    ] + glob(["global/*.js"]),
 )

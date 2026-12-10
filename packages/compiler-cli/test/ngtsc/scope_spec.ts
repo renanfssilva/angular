@@ -1,18 +1,16 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {Diagnostic} from '@angular/compiler-cli';
-import * as ts from 'typescript';
+import ts from 'typescript';
 
 import {ErrorCode, ngErrorCode} from '../../src/ngtsc/diagnostics';
 import {runInEachFileSystem} from '../../src/ngtsc/file_system/testing';
-import {getTokenAtPosition} from '../../src/ngtsc/util/src/typescript';
-import {loadStandardTestFiles} from '../helpers/src/mock_file_loading';
+import {diagnosticToNode, loadStandardTestFiles} from '../../src/ngtsc/testing';
 
 import {NgtscTestEnvironment} from './env';
 
@@ -20,7 +18,7 @@ const testFiles = loadStandardTestFiles();
 
 runInEachFileSystem(() => {
   describe('ngtsc module scopes', () => {
-    let env !: NgtscTestEnvironment;
+    let env!: NgtscTestEnvironment;
 
     beforeEach(() => {
       env = NgtscTestEnvironment.setup(testFiles);
@@ -30,7 +28,9 @@ runInEachFileSystem(() => {
     describe('diagnostics', () => {
       describe('declarations', () => {
         it('should detect when a random class is declared', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
             import {NgModule} from '@angular/core';
 
             export class RandomClass {}
@@ -39,7 +39,8 @@ runInEachFileSystem(() => {
               declarations: [RandomClass],
             })
             export class Module {}
-          `);
+          `,
+          );
 
           const diags = env.driveDiagnostics();
           expect(diags.length).toBe(1);
@@ -49,14 +50,19 @@ runInEachFileSystem(() => {
         });
 
         it('should detect when a declaration lives outside the current compilation', () => {
-          env.write('dir.d.ts', `
-            import {ɵɵDirectiveDefWithMeta} from '@angular/core';
+          env.write(
+            'dir.d.ts',
+            `
+            import {ɵɵDirectiveDeclaration} from '@angular/core';
 
             export declare class ExternalDir {
-              static ɵdir: ɵɵDirectiveDefWithMeta<ExternalDir, '[test]', never, never, never, never>;
+              static ɵdir: ɵɵDirectiveDeclaration<ExternalDir, '[test]', never, never, never, never>;
             }
-          `);
-          env.write('test.ts', `
+          `,
+          );
+          env.write(
+            'test.ts',
+            `
             import {NgModule} from '@angular/core';
             import {ExternalDir} from './dir';
 
@@ -64,7 +70,8 @@ runInEachFileSystem(() => {
               declarations: [ExternalDir],
             })
             export class Module {}
-          `);
+          `,
+          );
           const diags = env.driveDiagnostics();
           expect(diags.length).toBe(1);
           const node = diagnosticToNode(diags[0], ts.isIdentifier);
@@ -73,10 +80,15 @@ runInEachFileSystem(() => {
         });
 
         it('should detect when a declaration is shared between two modules', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
             import {Directive, NgModule} from '@angular/core';
 
-            @Directive({selector: '[test]'})
+            @Directive({
+              selector: '[test]',
+              standalone: false,
+            })
             export class TestDir {}
 
             @NgModule({
@@ -88,25 +100,34 @@ runInEachFileSystem(() => {
               declarations: [TestDir],
             })
             export class ModuleB {}
-          `);
+          `,
+          );
           const diags = env.driveDiagnostics();
           expect(diags.length).toBe(1);
           const node = findContainingClass(diagnosticToNode(diags[0], ts.isIdentifier));
-          expect(node.name !.text).toEqual('TestDir');
+          expect(node.name!.text).toEqual('TestDir');
 
-          const relatedNodes = new Set(diags[0].relatedInformation !.map(
-              related =>
-                  findContainingClass(diagnosticToNode(related, ts.isIdentifier)).name !.text));
+          const relatedNodes = new Set(
+            diags[0].relatedInformation!.map(
+              (related) =>
+                findContainingClass(diagnosticToNode(related, ts.isIdentifier)).name!.text,
+            ),
+          );
           expect(relatedNodes).toContain('ModuleA');
           expect(relatedNodes).toContain('ModuleB');
           expect(relatedNodes.size).toBe(2);
         });
 
         it('should detect when a declaration is repeated within the same module', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
             import {Directive, NgModule} from '@angular/core';
 
-            @Directive({selector: '[test]'})
+            @Directive({
+              selector: '[test]',
+              standalone: false,
+            })
             export class TestDir {}
 
 
@@ -114,18 +135,23 @@ runInEachFileSystem(() => {
               declarations: [TestDir, TestDir],
             })
             export class Module {}
-          `);
+          `,
+          );
 
           const diags = env.driveDiagnostics();
           expect(diags.length).toBe(0);
         });
 
-        it('should detect when a declaration is shared between two modules, and is repeated within them',
-           () => {
-             env.write('test.ts', `
+        it('should detect when a declaration is shared between two modules, and is repeated within them', () => {
+          env.write(
+            'test.ts',
+            `
               import {Directive, NgModule} from '@angular/core';
 
-              @Directive({selector: '[test]'})
+              @Directive({
+                selector: '[test]',
+                standalone: false,
+              })
               export class TestDir {}
 
               @NgModule({
@@ -137,23 +163,29 @@ runInEachFileSystem(() => {
                 declarations: [TestDir, TestDir],
               })
               export class ModuleB {}
-            `);
-             const diags = env.driveDiagnostics();
-             expect(diags.length).toBe(1);
-             const node = findContainingClass(diagnosticToNode(diags[0], ts.isIdentifier));
-             expect(node.name !.text).toEqual('TestDir');
+            `,
+          );
+          const diags = env.driveDiagnostics();
+          expect(diags.length).toBe(1);
+          const node = findContainingClass(diagnosticToNode(diags[0], ts.isIdentifier));
+          expect(node.name!.text).toEqual('TestDir');
 
-             const relatedNodes = new Set(diags[0].relatedInformation !.map(
-                 related =>
-                     findContainingClass(diagnosticToNode(related, ts.isIdentifier)).name !.text));
-             expect(relatedNodes).toContain('ModuleA');
-             expect(relatedNodes).toContain('ModuleB');
-             expect(relatedNodes.size).toBe(2);
-           });
+          const relatedNodes = new Set(
+            diags[0].relatedInformation!.map(
+              (related) =>
+                findContainingClass(diagnosticToNode(related, ts.isIdentifier)).name!.text,
+            ),
+          );
+          expect(relatedNodes).toContain('ModuleA');
+          expect(relatedNodes).toContain('ModuleB');
+          expect(relatedNodes.size).toBe(2);
+        });
       });
       describe('imports', () => {
         it('should emit imports in a pure function call', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
           import {NgModule} from '@angular/core';
 
           @NgModule({})
@@ -161,60 +193,317 @@ runInEachFileSystem(() => {
 
           @NgModule({imports: [OtherModule]})
           export class TestModule {}
-        `);
+        `,
+          );
 
           env.driveMain();
 
           const jsContents = env.getContents('test.js');
           expect(jsContents).toContain('i0.ɵɵdefineNgModule({ type: TestModule });');
-          expect(jsContents)
-              .toContain(
-                  'function () { (typeof ngJitMode === "undefined" || ngJitMode) && i0.ɵɵsetNgModuleScope(TestModule, { imports: [OtherModule] }); })();');
+          expect(jsContents).toContain(
+            'function () { (typeof ngJitMode === "undefined" || ngJitMode) && i0.ɵɵsetNgModuleScope(TestModule, { imports: [OtherModule] }); })();',
+          );
 
           const dtsContents = env.getContents('test.d.ts');
-          expect(dtsContents)
-              .toContain(
-                  'static ɵmod: i0.ɵɵNgModuleDefWithMeta<TestModule, never, [typeof OtherModule], never>');
+          expect(dtsContents).toContain(
+            'static ɵmod: i0.ɵɵNgModuleDeclaration<TestModule, never, [typeof OtherModule], never>',
+          );
         });
 
         it('should produce an error when an invalid class is imported', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
           import {NgModule} from '@angular/core';
 
           class NotAModule {}
 
           @NgModule({imports: [NotAModule]})
           class IsAModule {}
-        `);
+        `,
+          );
           const [error] = env.driveDiagnostics();
           expect(error).not.toBeUndefined();
-          expect(error.messageText).toContain('IsAModule');
-          expect(error.messageText).toContain('NgModule.imports');
           expect(error.code).toEqual(ngErrorCode(ErrorCode.NGMODULE_INVALID_IMPORT));
-          expect(diagnosticToNode(error, ts.isIdentifier).text).toEqual('NotAModule');
+          expect(diagnosticToNode(error, ts.isIdentifier).parent.parent.getText()).toEqual(
+            'imports: [NotAModule]',
+          );
         });
 
         it('should produce an error when a non-class is imported from a .d.ts dependency', () => {
           env.write('dep.d.ts', `export declare let NotAClass: Function;`);
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
           import {NgModule} from '@angular/core';
           import {NotAClass} from './dep';
 
+          // @ts-ignore
           @NgModule({imports: [NotAClass]})
           class IsAModule {}
-        `);
+        `,
+          );
           const [error] = env.driveDiagnostics();
           expect(error).not.toBeUndefined();
-          expect(error.messageText).toContain('IsAModule');
-          expect(error.messageText).toContain('NgModule.imports');
+          const messageText = ts.flattenDiagnosticMessageText(error.messageText, '\n');
+          expect(messageText).toContain(
+            'Value at position 0 in the NgModule.imports of IsAModule is not a class',
+          );
+          expect(messageText).toContain("Value is a reference to 'NotAClass'.");
           expect(error.code).toEqual(ngErrorCode(ErrorCode.VALUE_HAS_WRONG_TYPE));
           expect(diagnosticToNode(error, ts.isIdentifier).text).toEqual('NotAClass');
+        });
+
+        it('should resolve an `imports` entry that references a constant resolving to a tuple of modules in a .d.ts dependency', () => {
+          env.write(
+            'dep.d.ts',
+            `
+            import {ɵɵNgModuleDeclaration, ɵɵComponentDeclaration} from '@angular/core';
+            export declare class CompA {
+              static ɵcmp: ɵɵComponentDeclaration<CompA, 'comp-a', never, {}, {}, never, never, true, never>;
+            }
+            export declare class ModuleA {
+              static ɵmod: ɵɵNgModuleDeclaration<ModuleA, [typeof CompA], never, [typeof CompA]>;
+            }
+            export declare const FOO: readonly [typeof ModuleA];
+          `,
+          );
+          env.write(
+            'lib.d.ts',
+            `
+            import {ɵɵNgModuleDeclaration} from '@angular/core';
+            import {FOO} from './dep';
+            export declare class LibModule {
+              static ɵmod: ɵɵNgModuleDeclaration<LibModule, never, never, typeof FOO>;
+            }
+          `,
+          );
+          env.write(
+            'test.ts',
+            `
+            import {Component, NgModule} from '@angular/core';
+            import {LibModule} from './lib';
+
+            @Component({
+              selector: 'test-cmp',
+              template: '<comp-a></comp-a>',
+              standalone: false,
+            })
+            export class TestCmp {}
+
+            @NgModule({
+              declarations: [TestCmp],
+              imports: [LibModule],
+            })
+            export class AppModule {}
+          `,
+          );
+
+          expect(env.driveDiagnostics().length).toBe(0);
+        });
+
+        it('should resolve `ReturnType<typeof Foo.forRoot>` entries from a .d.ts dependency', () => {
+          env.write(
+            'dep.d.ts',
+            `
+            import {ɵɵNgModuleDeclaration, ɵɵComponentDeclaration, ModuleWithProviders} from '@angular/core';
+            export declare class CompA {
+              static ɵcmp: ɵɵComponentDeclaration<CompA, 'comp-a', never, {}, {}, never, never, true, never>;
+            }
+            export declare class ModuleA {
+              static ɵmod: ɵɵNgModuleDeclaration<ModuleA, [typeof CompA], never, [typeof CompA]>;
+            }
+            export declare class FooModule {
+              static forRoot(): ModuleWithProviders<ModuleA>;
+            }
+          `,
+          );
+          env.write(
+            'lib.d.ts',
+            `
+            import {ɵɵNgModuleDeclaration} from '@angular/core';
+            import {FooModule} from './dep';
+            export declare class LibModule {
+              static ɵmod: ɵɵNgModuleDeclaration<LibModule, never, never, [ReturnType<typeof FooModule.forRoot>]>;
+            }
+          `,
+          );
+          env.write(
+            'test.ts',
+            `
+            import {Component, NgModule} from '@angular/core';
+            import {LibModule} from './lib';
+
+            @Component({
+              selector: 'test-cmp',
+              template: '<comp-a></comp-a>',
+              standalone: false,
+            })
+            export class TestCmp {}
+
+            @NgModule({
+              declarations: [TestCmp],
+              imports: [LibModule],
+            })
+            export class AppModule {}
+          `,
+          );
+
+          expect(env.driveDiagnostics().length).toBe(0);
+        });
+
+        it('should resolve `ReturnType<typeof Foo.forRoot>` when `ModuleWithProviders` wraps an `import(...)` type', () => {
+          env.write(
+            'module_a.d.ts',
+            `
+            import {ɵɵNgModuleDeclaration, ɵɵComponentDeclaration} from '@angular/core';
+            export declare class CompA {
+              static ɵcmp: ɵɵComponentDeclaration<CompA, 'comp-a', never, {}, {}, never, never, true, never>;
+            }
+            export declare class ModuleA {
+              static ɵmod: ɵɵNgModuleDeclaration<ModuleA, [typeof CompA], never, [typeof CompA]>;
+            }
+          `,
+          );
+          env.write(
+            'dep.d.ts',
+            `
+            import {ModuleWithProviders} from '@angular/core';
+            export declare class FooModule {
+              static forRoot(): ModuleWithProviders<import("./module_a").ModuleA>;
+            }
+          `,
+          );
+          env.write(
+            'lib.d.ts',
+            `
+            import {ɵɵNgModuleDeclaration} from '@angular/core';
+            import {FooModule} from './dep';
+            export declare class LibModule {
+              static ɵmod: ɵɵNgModuleDeclaration<LibModule, never, never, [ReturnType<typeof FooModule.forRoot>]>;
+            }
+          `,
+          );
+          env.write(
+            'test.ts',
+            `
+            import {Component, NgModule} from '@angular/core';
+            import {LibModule} from './lib';
+
+            @Component({
+              selector: 'test-cmp',
+              template: '<comp-a></comp-a>',
+              standalone: false,
+            })
+            export class TestCmp {}
+
+            @NgModule({
+              declarations: [TestCmp],
+              imports: [LibModule],
+            })
+            export class AppModule {}
+          `,
+          );
+
+          expect(env.driveDiagnostics().length).toBe(0);
+        });
+
+        describe('ReturnType failures', () => {
+          it('should produce an error when `ReturnType` references a function returning an invalid type', () => {
+            env.write(
+              'dep.d.ts',
+              `
+              export declare class FooModule {
+                static forRoot(): string;
+              }
+            `,
+            );
+            env.write(
+              'lib.d.ts',
+              `
+              import {ɵɵNgModuleDeclaration} from '@angular/core';
+              import {FooModule} from './dep';
+              export declare class LibModule {
+                static ɵmod: ɵɵNgModuleDeclaration<LibModule, never, never, [ReturnType<typeof FooModule.forRoot>]>;
+              }
+            `,
+            );
+            env.write(
+              'test.ts',
+              `
+              import {Component, NgModule} from '@angular/core';
+              import {LibModule} from './lib';
+
+              @Component({
+                selector: 'test-cmp',
+                template: '...',
+                standalone: false,
+              })
+              export class TestCmp {}
+
+              @NgModule({
+                declarations: [TestCmp],
+                imports: [LibModule],
+              })
+              export class AppModule {}
+            `,
+            );
+
+            const diags = env.driveDiagnostics();
+            expect(diags.length).toBe(1);
+            expect(diags[0].code).toEqual(ngErrorCode(ErrorCode.NGMODULE_INVALID_IMPORT));
+          });
+
+          it('should produce an error when `ReturnType` references a non-function', () => {
+            env.write(
+              'dep.d.ts',
+              `
+              export declare const FooModule: string;
+            `,
+            );
+            env.write(
+              'lib.d.ts',
+              `
+              import {ɵɵNgModuleDeclaration} from '@angular/core';
+              import {FooModule} from './dep';
+              export declare class LibModule {
+                static ɵmod: ɵɵNgModuleDeclaration<LibModule, never, never, [ReturnType<typeof FooModule>]>;
+              }
+            `,
+            );
+            env.write(
+              'test.ts',
+              `
+              import {Component, NgModule} from '@angular/core';
+              import {LibModule} from './lib';
+
+              @Component({
+                selector: 'test-cmp',
+                template: '...',
+                standalone: false,
+              })
+              export class TestCmp {}
+
+              @NgModule({
+                declarations: [TestCmp],
+                imports: [LibModule],
+              })
+              export class AppModule {}
+            `,
+            );
+
+            const diags = env.driveDiagnostics();
+            expect(diags.length).toBe(1);
+            expect(diags[0].code).toEqual(ngErrorCode(ErrorCode.NGMODULE_INVALID_IMPORT));
+          });
         });
       });
 
       describe('exports', () => {
         it('should emit exports in a pure function call', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
           import {NgModule} from '@angular/core';
 
           @NgModule({})
@@ -222,41 +511,47 @@ runInEachFileSystem(() => {
 
           @NgModule({exports: [OtherModule]})
           export class TestModule {}
-        `);
+        `,
+          );
 
           env.driveMain();
 
           const jsContents = env.getContents('test.js');
           expect(jsContents).toContain('i0.ɵɵdefineNgModule({ type: TestModule });');
-          expect(jsContents)
-              .toContain(
-                  '(function () { (typeof ngJitMode === "undefined" || ngJitMode) && i0.ɵɵsetNgModuleScope(TestModule, { exports: [OtherModule] }); })();');
+          expect(jsContents).toContain(
+            '(function () { (typeof ngJitMode === "undefined" || ngJitMode) && i0.ɵɵsetNgModuleScope(TestModule, { exports: [OtherModule] }); })();',
+          );
 
           const dtsContents = env.getContents('test.d.ts');
-          expect(dtsContents)
-              .toContain(
-                  'static ɵmod: i0.ɵɵNgModuleDefWithMeta<TestModule, never, never, [typeof OtherModule]>');
+          expect(dtsContents).toContain(
+            'static ɵmod: i0.ɵɵNgModuleDeclaration<TestModule, never, never, [typeof OtherModule]>',
+          );
         });
 
         it('should produce an error when a non-NgModule class is exported', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
           import {NgModule} from '@angular/core';
 
           class NotAModule {}
 
           @NgModule({exports: [NotAModule]})
           class IsAModule {}
-        `);
+        `,
+          );
           const [error] = env.driveDiagnostics();
           expect(error).not.toBeUndefined();
-          expect(error.messageText).toContain('IsAModule');
-          expect(error.messageText).toContain('NgModule.exports');
           expect(error.code).toEqual(ngErrorCode(ErrorCode.NGMODULE_INVALID_EXPORT));
-          expect(diagnosticToNode(error, ts.isIdentifier).text).toEqual('NotAModule');
+          expect(diagnosticToNode(error, ts.isIdentifier).parent.parent.getText()).toEqual(
+            'exports: [NotAModule]',
+          );
         });
 
         it('should produce a transitive error when an invalid NgModule is exported', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
           import {NgModule} from '@angular/core';
 
           export class NotAModule {}
@@ -268,23 +563,28 @@ runInEachFileSystem(() => {
 
           @NgModule({exports: [InvalidModule]})
           class IsAModule {}
-        `);
+        `,
+          );
 
           // Find the diagnostic referencing InvalidModule, which should have come from IsAModule.
-          const error = env.driveDiagnostics().find(
-              error => diagnosticToNode(error, ts.isIdentifier).text === 'InvalidModule');
+          const error = env
+            .driveDiagnostics()
+            .find((error) => diagnosticToNode(error, ts.isIdentifier).text === 'InvalidModule');
           if (error === undefined) {
             return fail('Expected to find a diagnostic referencing InvalidModule');
           }
-          expect(error.messageText).toContain('IsAModule');
-          expect(error.messageText).toContain('NgModule.exports');
           expect(error.code).toEqual(ngErrorCode(ErrorCode.NGMODULE_INVALID_EXPORT));
+          expect(diagnosticToNode(error, ts.isIdentifier).parent.parent.getText()).toEqual(
+            'exports: [InvalidModule]',
+          );
         });
       });
 
       describe('re-exports', () => {
         it('should produce an error when a non-declared/imported class is re-exported', () => {
-          env.write('test.ts', `
+          env.write(
+            'test.ts',
+            `
           import {Directive, NgModule} from '@angular/core';
 
           @Directive({selector: 'test'})
@@ -292,18 +592,19 @@ runInEachFileSystem(() => {
 
           @NgModule({exports: [Dir]})
           class IsAModule {}
-        `);
+        `,
+          );
           const [error] = env.driveDiagnostics();
           expect(error).not.toBeUndefined();
-          expect(error.messageText).toContain('IsAModule');
-          expect(error.messageText).toContain('NgModule.exports');
           expect(error.code).toEqual(ngErrorCode(ErrorCode.NGMODULE_INVALID_REEXPORT));
-          expect(diagnosticToNode(error, ts.isIdentifier).text).toEqual('Dir');
+          expect(diagnosticToNode(error, ts.isIdentifier).parent.parent.getText()).toEqual(
+            'exports: [Dir]',
+          );
         });
       });
 
       it('should not produce component template type-check errors if its module is invalid', () => {
-        env.tsconfig({'fullTemplateTypeCheck': true});
+        env.tsconfig({'strictTemplates': true});
 
         // Set up 3 files, each of which declare an NgModule that's invalid in some way. This will
         // produce a bunch of diagnostics related to the issues with the modules. Each module also
@@ -313,7 +614,9 @@ runInEachFileSystem(() => {
         // NgModule.
 
         // This NgModule declares something which isn't a directive/pipe.
-        env.write('invalid-declaration.ts', `
+        env.write(
+          'invalid-declaration.ts',
+          `
           import {Component, NgModule} from '@angular/core';
 
           @Component({
@@ -326,10 +629,13 @@ runInEachFileSystem(() => {
 
           @NgModule({declarations: [TestCmp, NotACmp]})
           export class Module {}
-        `);
+        `,
+        );
 
         // This NgModule imports something which isn't an NgModule.
-        env.write('invalid-import.ts', `
+        env.write(
+          'invalid-import.ts',
+          `
           import {Component, NgModule} from '@angular/core';
 
           @Component({
@@ -345,11 +651,14 @@ runInEachFileSystem(() => {
             imports: [NotAModule],
           })
           export class Module {}
-        `);
+        `,
+        );
 
         // This NgModule imports a DepModule which itself is invalid (it declares something which
         // isn't a directive/pipe).
-        env.write('transitive-error-in-import.ts', `
+        env.write(
+          'transitive-error-in-import.ts',
+          `
           import {Component, NgModule} from '@angular/core';
 
           @Component({
@@ -371,31 +680,20 @@ runInEachFileSystem(() => {
             imports: [DepModule],
           })
           export class Module {}
-        `);
+        `,
+        );
 
         for (const diag of env.driveDiagnostics()) {
           // None of the diagnostics should be related to the fact that the component uses an
           // unknown element, because in all cases the component's scope was invalid.
-          expect(diag.messageText)
-              .not.toContain(
-                  'doesnt-exist',
-                  'Template type-checking ran for a component, when it shouldn\'t have.');
+          expect(diag.messageText).not.toContain(
+            'doesnt-exist',
+            "Template type-checking ran for a component, when it shouldn't have.",
+          );
         }
       });
     });
   });
-
-  function diagnosticToNode<T extends ts.Node>(
-      diagnostic: ts.Diagnostic | Diagnostic | ts.DiagnosticRelatedInformation,
-      guard: (node: ts.Node) => node is T): T {
-    const diag = diagnostic as ts.Diagnostic | ts.DiagnosticRelatedInformation;
-    if (diag.file === undefined) {
-      throw new Error(`Expected ts.Diagnostic to have a file source`);
-    }
-    const node = getTokenAtPosition(diag.file, diag.start !);
-    expect(guard(node)).toBe(true);
-    return node as T;
-  }
 });
 
 function findContainingClass(node: ts.Node): ts.ClassDeclaration {

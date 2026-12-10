@@ -1,20 +1,43 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {DOCUMENT} from '@angular/common';
-import {Component, ComponentFactoryResolver, ComponentRef, ElementRef, InjectionToken, Injector, Input, NgModule, OnDestroy, Renderer2, RendererFactory2, Type, ViewChild, ViewContainerRef, ViewEncapsulation, ɵsetDocument} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
-import {ɵDomRendererFactory2 as DomRendererFactory2} from '@angular/platform-browser';
-import {expect} from '@angular/platform-browser/testing/src/matchers';
-import {onlyInIvy} from '@angular/private/testing';
+import {CommonModule, DOCUMENT, NgIf} from '@angular/common';
+import {expect} from '@angular/private/testing/matchers';
+import {
+  ApplicationRef,
+  Component,
+  ComponentRef,
+  createComponent,
+  Directive,
+  ElementRef,
+  EnvironmentInjector,
+  forwardRef,
+  Injectable,
+  InjectionToken,
+  Injector,
+  input,
+  Input,
+  model,
+  NgModule,
+  OnDestroy,
+  reflectComponentType,
+  Renderer2,
+  viewChild,
+  ViewChild,
+  ViewContainerRef,
+  ViewEncapsulation,
+  ɵsetClassDebugInfo,
+  ɵsetDocument,
+  ɵɵdefineComponent,
+} from '../../src/core';
+import {TestBed} from '../../testing';
 
-import {domRendererFactory3} from '../../src/render3/interfaces/renderer';
-
+import {global} from '../../src/util/global';
 
 describe('component', () => {
   describe('view destruction', () => {
@@ -25,13 +48,18 @@ describe('component', () => {
       @Component({
         selector: 'comp-with-on-destroy',
         template: '',
-        providers: [{provide: testToken, useExisting: ParentWithOnDestroy}]
+        providers: [{provide: testToken, useExisting: ParentWithOnDestroy}],
       })
       class ParentWithOnDestroy {
-        ngOnDestroy() { destroyCalls++; }
+        ngOnDestroy() {
+          destroyCalls++;
+        }
       }
 
-      @Component({selector: 'child', template: ''})
+      @Component({
+        selector: 'child',
+        template: '',
+      })
       class ChildComponent {
         // We need to inject the parent so the provider is instantiated.
         constructor(_parent: ParentWithOnDestroy) {}
@@ -42,94 +70,157 @@ describe('component', () => {
           <comp-with-on-destroy>
             <child></child>
           </comp-with-on-destroy>
-        `
-      })
-      class App {
-      }
+        `,
 
-      TestBed.configureTestingModule({declarations: [App, ParentWithOnDestroy, ChildComponent]});
+        imports: [ParentWithOnDestroy, ChildComponent],
+      })
+      class App {}
+
       const fixture = TestBed.createComponent(App);
       fixture.detectChanges();
       fixture.destroy();
 
       expect(destroyCalls).toBe(1, 'Expected `ngOnDestroy` to only be called once.');
     });
+
+    it('should invoke onDestroy when directly destroying a root view', () => {
+      let wasOnDestroyCalled = false;
+
+      @Component({
+        selector: 'comp-with-destroy',
+        template: ``,
+      })
+      class ComponentWithOnDestroy implements OnDestroy {
+        ngOnDestroy() {
+          wasOnDestroyCalled = true;
+        }
+      }
+
+      // This test asserts that the view tree is set up correctly based on the knowledge that this
+      // tree is used during view destruction. If the child view is not correctly attached as a
+      // child of the root view, then the onDestroy hook on the child view will never be called
+      // when the view tree is torn down following the destruction of that root view.
+      @Component({
+        template: `<comp-with-destroy></comp-with-destroy>`,
+
+        imports: [ComponentWithOnDestroy],
+      })
+      class TestApp {}
+
+      const fixture = TestBed.createComponent(TestApp);
+      fixture.detectChanges();
+      fixture.destroy();
+      expect(wasOnDestroyCalled).toBe(
+        true,
+        'Expected component onDestroy method to be called when its parent view is destroyed',
+      );
+    });
   });
 
-  it('should support entry components from another module', () => {
-    @Component({selector: 'other-component', template: `bar`})
-    class OtherComponent {
-    }
-
-    @NgModule({
-      declarations: [OtherComponent],
-      exports: [OtherComponent],
-      entryComponents: [OtherComponent]
+  it('should be able to dynamically insert a component into a view container at the root of a component', () => {
+    @Component({
+      template: 'hello',
     })
-    class OtherModule {
-    }
+    class HelloComponent {}
 
     @Component({
-      selector: 'test_component',
-      template: `foo|<ng-template #vc></ng-template>`,
-      entryComponents: [OtherComponent]
+      selector: 'wrapper',
+      template: '<ng-content></ng-content>',
     })
-    class TestComponent {
-      @ViewChild('vc', {read: ViewContainerRef, static: true}) vcref !: ViewContainerRef;
+    class Wrapper {}
 
-      constructor(private _cfr: ComponentFactoryResolver) {}
+    @Component({
+      template: `
+        <wrapper>
+          <div #insertionPoint></div>
+        </wrapper>
+      `,
 
-      createComponentView<T>(cmptType: Type<T>): ComponentRef<T> {
-        const cf = this._cfr.resolveComponentFactory(cmptType);
-        return this.vcref.createComponent(cf);
-      }
+      imports: [Wrapper],
+    })
+    class App {
+      @ViewChild('insertionPoint', {read: ViewContainerRef}) viewContainerRef!: ViewContainerRef;
     }
 
-    TestBed.configureTestingModule({declarations: [TestComponent], imports: [OtherModule]});
-    const fixture = TestBed.createComponent(TestComponent);
+    const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
-    fixture.componentInstance.createComponentView(OtherComponent);
+    const instance = fixture.componentInstance;
+    instance.viewContainerRef.createComponent(HelloComponent);
+
+    expect(fixture.nativeElement.textContent.trim()).toBe('hello');
+  });
+
+  it('should not throw when calling `detectChanges` on the ChangeDetectorRef of a destroyed view', () => {
+    @Component({
+      template: 'hello',
+    })
+    class HelloComponent {}
+
+    @Component({
+      template: `<div #insertionPoint></div>`,
+    })
+    class App {
+      @ViewChild('insertionPoint', {read: ViewContainerRef}) viewContainerRef!: ViewContainerRef;
+    }
+
+    const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
-    expect(fixture.nativeElement).toHaveText('foo|bar');
+
+    const componentRef = fixture.componentInstance.viewContainerRef.createComponent(HelloComponent);
+    fixture.detectChanges();
+
+    expect(() => {
+      componentRef.destroy();
+      componentRef.changeDetectorRef.detectChanges();
+    }).not.toThrow();
   });
 
   // TODO: add tests with Native once tests run in real browser (domino doesn't support shadow root)
+  // TODO: Investigate why making those tests standalone, brakes them.
   describe('encapsulation', () => {
     @Component({
       selector: 'wrapper',
       encapsulation: ViewEncapsulation.None,
-      template: `<encapsulated></encapsulated>`
+      template: `<encapsulated></encapsulated>`,
+      standalone: false,
     })
-    class WrapperComponent {
-    }
+    class WrapperComponent {}
 
     @Component({
       selector: 'encapsulated',
       encapsulation: ViewEncapsulation.Emulated,
-      // styles array must contain a value (even empty) to trigger `ViewEncapsulation.Emulated`
-      styles: [``],
-      template: `foo<leaf></leaf>`
+      // styles must be non-empty to trigger `ViewEncapsulation.Emulated`
+      styles: `
+        :host {
+          display: block;
+        }
+      `,
+      template: `foo<leaf></leaf>`,
+      standalone: false,
     })
-    class EncapsulatedComponent {
-    }
+    class EncapsulatedComponent {}
 
-    @Component(
-        {selector: 'leaf', encapsulation: ViewEncapsulation.None, template: `<span>bar</span>`})
-    class LeafComponent {
-    }
+    @Component({
+      selector: 'leaf',
+      encapsulation: ViewEncapsulation.None,
+      template: `<span>bar</span>`,
+      standalone: false,
+    })
+    class LeafComponent {}
 
     beforeEach(() => {
-      TestBed.configureTestingModule(
-          {declarations: [WrapperComponent, EncapsulatedComponent, LeafComponent]});
+      TestBed.configureTestingModule({
+        declarations: [WrapperComponent, EncapsulatedComponent, LeafComponent],
+      });
     });
 
     it('should encapsulate children, but not host nor grand children', () => {
       const fixture = TestBed.createComponent(WrapperComponent);
       fixture.detectChanges();
-      expect(fixture.nativeElement.innerHTML)
-          .toMatch(
-              /<encapsulated _nghost-[a-z\-]+(\d+)="">foo<leaf _ngcontent-[a-z\-]+\1=""><span>bar<\/span><\/leaf><\/encapsulated>/);
+      expect(fixture.nativeElement.innerHTML).toMatch(
+        /<encapsulated _nghost-[a-z\-]+(\d+)="">foo<leaf _ngcontent-[a-z\-]+\1=""><span>bar<\/span><\/leaf><\/encapsulated>/,
+      );
     });
 
     it('should encapsulate host', () => {
@@ -142,9 +233,10 @@ describe('component', () => {
     });
 
     it('should encapsulate host and children with different attributes', () => {
-      // styles array must contain a value (even empty) to trigger `ViewEncapsulation.Emulated`
-      TestBed.overrideComponent(
-          LeafComponent, {set: {encapsulation: ViewEncapsulation.Emulated, styles: [``]}});
+      // styles must be non-empty to trigger `ViewEncapsulation.Emulated`
+      TestBed.overrideComponent(LeafComponent, {
+        set: {encapsulation: ViewEncapsulation.Emulated, styles: [`span {color:red}`]},
+      });
       const fixture = TestBed.createComponent(EncapsulatedComponent);
       fixture.detectChanges();
       const html = fixture.nativeElement.outerHTML;
@@ -152,35 +244,280 @@ describe('component', () => {
       expect(match).toBeDefined();
       expect(match.length).toEqual(2);
       expect(html).toMatch(
-          `<leaf ${match[0].replace('_nghost', '_ngcontent')}="" ${match[1]}=""><span ${match[1].replace('_nghost', '_ngcontent')}="">bar</span></leaf></div>`);
+        `<leaf ${match[0].replace('_nghost', '_ngcontent')}="" ${
+          match[1]
+        }=""><span ${match[1].replace('_nghost', '_ngcontent')}="">bar</span></leaf></div>`,
+      );
+    });
+
+    it('should be off for a component with no styles', () => {
+      TestBed.overrideComponent(EncapsulatedComponent, {
+        set: {styles: undefined},
+      });
+      const fixture = TestBed.createComponent(EncapsulatedComponent);
+      fixture.detectChanges();
+      const html = fixture.nativeElement.outerHTML;
+      expect(html).not.toContain('<encapsulated _nghost-');
+      expect(html).not.toContain('<leaf _ngcontent-');
+    });
+
+    it('should be off for a component with empty styles', () => {
+      TestBed.overrideComponent(EncapsulatedComponent, {
+        set: {styles: [`  `, '', '/*comment*/']},
+      });
+      const fixture = TestBed.createComponent(EncapsulatedComponent);
+      fixture.detectChanges();
+      const html = fixture.nativeElement.outerHTML;
+      expect(html).not.toContain('<encapsulated _nghost-');
+      expect(html).not.toContain('<leaf _ngcontent-');
     });
   });
 
-  describe('view destruction', () => {
-    it('should invoke onDestroy when directly destroying a root view', () => {
-      let wasOnDestroyCalled = false;
+  it("should clear the contents of dynamically created component when it's attached to ApplicationRef", () => {
+    let wasOnDestroyCalled = false;
+    @Component({
+      selector: '[comp]',
+      template: 'comp content',
+    })
+    class DynamicComponent {
+      ngOnDestroy() {
+        wasOnDestroyCalled = true;
+      }
+    }
 
-      @Component({selector: 'comp-with-destroy', template: ``})
-      class ComponentWithOnDestroy implements OnDestroy {
-        ngOnDestroy() { wasOnDestroyCalled = true; }
+    @Component({
+      template: `
+        <div class="wrapper"></div>
+        <div id="app-root"></div>
+        <div class="wrapper"></div>
+      `,
+    })
+    class App {
+      componentRef!: ComponentRef<DynamicComponent>;
+
+      constructor(
+        private injector: EnvironmentInjector,
+        private appRef: ApplicationRef,
+        private elementRef: ElementRef,
+      ) {}
+
+      create() {
+        // Component to be bootstrapped into an element with the `app-root` id.
+        this.componentRef = createComponent(DynamicComponent, {
+          environmentInjector: this.injector,
+          hostElement: this.elementRef.nativeElement.querySelector('#app-root')!,
+        });
+        this.appRef.attachView(this.componentRef.hostView);
       }
 
-      // This test asserts that the view tree is set up correctly based on the knowledge that this
-      // tree is used during view destruction. If the child view is not correctly attached as a
-      // child of the root view, then the onDestroy hook on the child view will never be called
-      // when the view tree is torn down following the destruction of that root view.
-      @Component({selector: `test-app`, template: `<comp-with-destroy></comp-with-destroy>`})
-      class TestApp {
+      destroy() {
+        this.componentRef.destroy();
+      }
+    }
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    let appRootEl = fixture.nativeElement.querySelector('#app-root');
+    expect(appRootEl).toBeDefined();
+    expect(appRootEl.innerHTML).toBe(''); // app container content is empty
+
+    fixture.componentInstance.create();
+
+    appRootEl = fixture.nativeElement.querySelector('#app-root');
+    expect(appRootEl).toBeDefined();
+    expect(appRootEl.innerHTML).toBe('comp content');
+
+    fixture.componentInstance.destroy();
+    fixture.detectChanges();
+
+    appRootEl = fixture.nativeElement.querySelector('#app-root');
+    expect(appRootEl).toBeFalsy(); // host element is removed
+    const wrapperEls = fixture.nativeElement.querySelectorAll('.wrapper');
+    expect(wrapperEls.length).toBe(2); // other elements are preserved
+  });
+
+  describe('with ngDevMode', () => {
+    const _global: {ngDevMode: any} = global;
+    let saveNgDevMode!: typeof ngDevMode;
+    beforeEach(() => (saveNgDevMode = ngDevMode));
+    afterEach(() => (_global.ngDevMode = saveNgDevMode));
+    // In dev mode we have some additional logic to freeze `TView.cleanup` array
+    // (see `storeCleanupWithContext` function).
+    // The tests below verify that this action doesn't trigger any change in behaviour
+    // for prod mode. See https://github.com/angular/angular/issues/40105.
+    ['ngDevMode off', 'ngDevMode on'].forEach((mode) => {
+      it(
+        'should invoke `onDestroy` callbacks of dynamically created component with ' + mode,
+        () => {
+          if (mode === 'ngDevMode off') {
+            _global.ngDevMode = false;
+          }
+          let wasOnDestroyCalled = false;
+          @Component({
+            selector: '[comp]',
+            template: 'comp content',
+          })
+          class DynamicComponent {}
+
+          @Component({
+            template: '<div id="app-root" #anchor></div>',
+          })
+          class App {
+            @ViewChild('anchor', {read: ViewContainerRef}) anchor!: ViewContainerRef;
+
+            constructor(
+              private vcr: ViewContainerRef,
+              private injector: Injector,
+            ) {}
+
+            create() {
+              const componentRef = this.vcr.createComponent(DynamicComponent, {
+                injector: this.injector,
+              });
+              componentRef.onDestroy(() => {
+                wasOnDestroyCalled = true;
+              });
+              this.anchor.insert(componentRef.hostView);
+            }
+
+            clear() {
+              this.anchor.clear();
+            }
+          }
+
+          const fixture = TestBed.createComponent(App);
+          fixture.detectChanges();
+
+          // Add ComponentRef to ViewContainerRef instance.
+          fixture.componentInstance.create();
+          // Clear ViewContainerRef to invoke `onDestroy` callbacks on ComponentRef.
+          fixture.componentInstance.clear();
+
+          expect(wasOnDestroyCalled).toBeTrue();
+        },
+      );
+    });
+  });
+
+  describe('invalid host element', () => {
+    it('should throw when <ng-container> is used as a host element for a Component', () => {
+      @Component({
+        selector: 'ng-container',
+        template: '...',
+      })
+      class Comp {}
+
+      @Component({
+        template: '<ng-container></ng-container>',
+
+        imports: [Comp],
+      })
+      class App {}
+
+      expect(() => TestBed.createComponent(App)).toThrowError(
+        /"ng-container" tags cannot be used as component hosts. Please use a different tag to activate the Comp component/,
+      );
+    });
+
+    it('should throw when <ng-template> is used as a host element for a Component', () => {
+      @Component({
+        selector: 'ng-template',
+        template: '...',
+      })
+      class Comp {}
+
+      @Component({
+        template: '<ng-template></ng-template>',
+
+        imports: [Comp],
+      })
+      class App {}
+
+      expect(() => TestBed.createComponent(App)).toThrowError(
+        /"ng-template" tags cannot be used as component hosts. Please use a different tag to activate the Comp component/,
+      );
+    });
+
+    it('should throw when multiple components match the same element', () => {
+      @Component({
+        selector: 'comp',
+        template: '...',
+      })
+      class CompA {}
+
+      @Component({
+        selector: 'comp',
+        template: '...',
+      })
+      class CompB {}
+
+      @Component({
+        template: '<comp></comp>',
+
+        imports: [CompA, CompB],
+      })
+      class App {}
+
+      expect(() => TestBed.createComponent(App)).toThrowError(
+        /NG0300: Multiple components match node with tagname comp: CompA and CompB/,
+      );
+    });
+
+    it('should not throw if a standalone component imports itself', () => {
+      @Component({
+        selector: 'comp',
+        template: '<comp *ngIf="recurse"/>hello',
+        imports: [Comp, NgIf, CommonModule],
+      })
+      class Comp {
+        @Input() recurse = false;
       }
 
-      TestBed.configureTestingModule({declarations: [ComponentWithOnDestroy, TestApp]});
-      const fixture = TestBed.createComponent(TestApp);
-      fixture.detectChanges();
-      fixture.destroy();
-      expect(wasOnDestroyCalled)
-          .toBe(
-              true,
-              'Expected component onDestroy method to be called when its parent view is destroyed');
+      @Component({
+        template: '<comp [recurse]="true"/>',
+        imports: [Comp],
+      })
+      class App {}
+
+      let textContent = '';
+
+      expect(() => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        textContent = fixture.nativeElement.textContent.trim();
+      }).not.toThrow();
+
+      // Ensure that the component actually rendered.
+      expect(textContent).toBe('hellohello');
+    });
+
+    it('should not throw if a standalone component imports itself using a forwardRef', () => {
+      @Component({
+        selector: 'comp',
+        template: '<comp *ngIf="recurse"/>hello',
+        imports: [forwardRef(() => Comp), NgIf, CommonModule],
+      })
+      class Comp {
+        @Input() recurse = false;
+      }
+
+      @Component({
+        template: '<comp [recurse]="true"/>',
+        imports: [Comp],
+      })
+      class App {}
+
+      let textContent = '';
+
+      expect(() => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        textContent = fixture.nativeElement.textContent.trim();
+      }).not.toThrow();
+
+      // Ensure that the component actually rendered.
+      expect(textContent).toBe('hellohello');
     });
   });
 
@@ -188,16 +525,17 @@ describe('component', () => {
     @Component({
       selector: 'app-root',
       template: '<parent-comp></parent-comp>',
-      styles: [':host { color: red; }'],  // `styles` must exist for encapsulation to apply.
+      styles: [':host { color: red; }'], // `styles` must exist for encapsulation to apply.
       encapsulation: ViewEncapsulation.Emulated,
+
+      imports: [forwardRef(() => ParentComponent)],
     })
-    class AppRoot {
-    }
+    class AppRoot {}
 
     @Component({
       selector: 'parent-comp',
       template: '',
-      styles: [':host { color: orange; }'],  // `styles` must exist for encapsulation to apply.
+      styles: [':host { color: orange; }'], // `styles` must exist for encapsulation to apply.
       encapsulation: ViewEncapsulation.Emulated,
     })
     class ParentComponent {
@@ -207,24 +545,25 @@ describe('component', () => {
       }
     }
 
-    TestBed.configureTestingModule({declarations: [AppRoot, ParentComponent]});
     const fixture = TestBed.createComponent(AppRoot);
     fixture.detectChanges();
 
     const secondParentEl: HTMLElement = fixture.nativeElement.querySelector('parent-comp');
     const elementFromRenderer: HTMLElement = fixture.nativeElement.querySelector('p');
     const getNgContentAttr = (element: HTMLElement) => {
-      return Array.from(element.attributes).map(a => a.name).find(a => /ngcontent/.test(a));
+      return Array.from(element.attributes)
+        .map((a) => a.name)
+        .find((a) => /ngcontent/.test(a));
     };
 
     const hostNgContentAttr = getNgContentAttr(secondParentEl);
     const viewNgContentAttr = getNgContentAttr(elementFromRenderer);
 
-    expect(hostNgContentAttr)
-        .not.toBe(
-            viewNgContentAttr,
-            'Expected child manually created via Renderer2 to have a different view encapsulation' +
-                'attribute than its host element');
+    expect(hostNgContentAttr).not.toBe(
+      viewNgContentAttr,
+      'Expected child manually created via Renderer2 to have a different view encapsulation' +
+        'attribute than its host element',
+    );
   });
 
   it('should create a new Renderer2 for each component', () => {
@@ -242,80 +581,84 @@ describe('component', () => {
       template: '<child></child>',
       styles: [':host { color: orange; }'],
       encapsulation: ViewEncapsulation.Emulated,
+
+      imports: [Child],
     })
     class Parent {
-      @ViewChild(Child) childInstance !: Child;
+      @ViewChild(Child) childInstance!: Child;
       constructor(public renderer: Renderer2) {}
     }
 
-    TestBed.configureTestingModule({declarations: [Parent, Child]});
     const fixture = TestBed.createComponent(Parent);
     const componentInstance = fixture.componentInstance;
     fixture.detectChanges();
 
     // Assert like this, rather than `.not.toBe` so we get a better failure message.
-    expect(componentInstance.renderer !== componentInstance.childInstance.renderer)
-        .toBe(true, 'Expected renderers to be different.');
+    expect(componentInstance.renderer !== componentInstance.childInstance.renderer).toBe(
+      true,
+      'Expected renderers to be different.',
+    );
   });
 
   it('components should not share the same context when creating with a root element', () => {
     const log: string[] = [];
     @Component({
-      selector: 'comp-a',
       template: '<div>{{ a }}</div>',
+      standalone: false,
     })
     class CompA {
       @Input() a: string = '';
-      ngDoCheck() { log.push('CompA:ngDoCheck'); }
+      ngDoCheck() {
+        log.push('CompA:ngDoCheck');
+      }
     }
 
     @Component({
-      selector: 'comp-b',
       template: '<div>{{ b }}</div>',
+      standalone: false,
     })
     class CompB {
       @Input() b: string = '';
-      ngDoCheck() { log.push('CompB:ngDoCheck'); }
+      ngDoCheck() {
+        log.push('CompB:ngDoCheck');
+      }
     }
 
-    @Component({template: `<span></span>`})
+    @Component({
+      template: `<span></span>`,
+      standalone: false,
+    })
     class MyCompA {
-      constructor(
-          private _componentFactoryResolver: ComponentFactoryResolver,
-          private _injector: Injector) {}
+      constructor(private _injector: EnvironmentInjector) {}
 
       createComponent() {
-        const componentFactoryA = this._componentFactoryResolver.resolveComponentFactory(CompA);
-        const compRefA =
-            componentFactoryA.create(this._injector, [], document.createElement('div'));
-        return compRefA;
+        return createComponent(CompA, {
+          environmentInjector: this._injector,
+          hostElement: document.createElement('div'),
+        });
       }
     }
 
-    @Component({template: `<span></span>`})
+    @Component({
+      template: `<span></span>`,
+      standalone: false,
+    })
     class MyCompB {
-      constructor(private cfr: ComponentFactoryResolver, private injector: Injector) {}
+      constructor(private envInjector: EnvironmentInjector) {}
 
       createComponent() {
-        const componentFactoryB = this.cfr.resolveComponentFactory(CompB);
-        const compRefB = componentFactoryB.create(this.injector, [], document.createElement('div'));
-        return compRefB;
+        return createComponent(CompB, {
+          environmentInjector: this.envInjector,
+          hostElement: document.createElement('div'),
+        });
       }
     }
 
-    @NgModule({
-      declarations: [CompA],
-      entryComponents: [CompA],
-    })
-    class MyModuleA {
-    }
+    @NgModule({declarations: [CompA]})
+    class MyModuleA {}
 
-    @NgModule({
-      declarations: [CompB],
-      entryComponents: [CompB],
-    })
-    class MyModuleB {
-    }
+    @NgModule({declarations: [CompB]})
+    class MyModuleB {}
 
     TestBed.configureTestingModule({
       declarations: [MyCompA, MyCompB],
@@ -329,7 +672,7 @@ describe('component', () => {
 
     expect(log).toEqual(['CompA:ngDoCheck']);
 
-    log.length = 0;  // reset the log
+    log.length = 0; // reset the log
 
     const fixtureB = TestBed.createComponent(MyCompB);
     fixtureB.detectChanges();
@@ -341,119 +684,282 @@ describe('component', () => {
   });
 
   it('should preserve simple component selector in a component factory', () => {
-    @Component({selector: '[foo]', template: ''})
-    class AttSelectorCmp {
-    }
-
-    @NgModule({
-      declarations: [AttSelectorCmp],
-      entryComponents: [AttSelectorCmp],
+    @Component({
+      selector: '[foo]',
+      template: '',
     })
-    class AppModule {
-    }
+    class AttSelectorCmp {}
 
-    TestBed.configureTestingModule({imports: [AppModule]});
-    const cmpFactoryResolver = TestBed.inject(ComponentFactoryResolver);
-    const cmpFactory = cmpFactoryResolver.resolveComponentFactory(AttSelectorCmp);
+    const selector = reflectComponentType(AttSelectorCmp)?.selector;
 
-    expect(cmpFactory.selector).toBe('[foo]');
+    expect(selector).toBe('[foo]');
   });
 
   it('should preserve complex component selector in a component factory', () => {
-    @Component({selector: '[foo],div:not(.bar)', template: ''})
-    class ComplexSelectorCmp {
-    }
-
-    @NgModule({
-      declarations: [ComplexSelectorCmp],
-      entryComponents: [ComplexSelectorCmp],
+    @Component({
+      selector: '[foo],div:not(.bar)',
+      template: '',
     })
-    class AppModule {
-    }
+    class ComplexSelectorCmp {}
 
-    TestBed.configureTestingModule({imports: [AppModule]});
-    const cmpFactoryResolver = TestBed.inject(ComponentFactoryResolver);
-    const cmpFactory = cmpFactoryResolver.resolveComponentFactory(ComplexSelectorCmp);
+    const selector = reflectComponentType(ComplexSelectorCmp)?.selector;
 
-    expect(cmpFactory.selector).toBe('[foo],div:not(.bar)');
+    expect(selector).toBe('[foo],div:not(.bar)');
   });
 
-  describe('should clear host element if provided in ComponentFactory.create', () => {
-    function runTestWithRenderer(rendererProviders: any[]) {
+  it('should clear host element if provided in ComponentFactory.create', () => {
+    @Component({
+      selector: 'dynamic-comp',
+      template: 'DynamicComponent Content',
+    })
+    class DynamicComponent {}
+
+    @Component({
+      template: `
+        <div id="dynamic-comp-root-a">
+          Existing content in slot A, which <b><i>includes</i> some HTML elements</b>.
+        </div>
+        <div id="dynamic-comp-root-b">
+          <p>Existing content in slot B, which includes some HTML elements.</p>
+        </div>
+      `,
+    })
+    class App {
+      constructor(public injector: EnvironmentInjector) {}
+
+      createDynamicComponent(target: any) {
+        createComponent(DynamicComponent, {
+          hostElement: target,
+          environmentInjector: this.injector,
+        });
+      }
+    }
+
+    function _document(): any {
+      // Tell Ivy about the global document
+      ɵsetDocument(document);
+      return document;
+    }
+
+    TestBed.configureTestingModule({
+      providers: [{provide: DOCUMENT, useFactory: _document, deps: []}],
+    });
+
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    // Create an instance of DynamicComponent and provide host element *reference*
+    let targetEl = document.getElementById('dynamic-comp-root-a')!;
+    fixture.componentInstance.createDynamicComponent(targetEl);
+    fixture.detectChanges();
+    expect(targetEl.innerHTML).not.toContain('Existing content in slot A');
+    expect(targetEl.innerHTML).toContain('DynamicComponent Content');
+
+    // Create an instance of DynamicComponent and provide host element *selector*
+    targetEl = document.getElementById('dynamic-comp-root-b')!;
+    fixture.componentInstance.createDynamicComponent('#dynamic-comp-root-b');
+    fixture.detectChanges();
+    expect(targetEl.innerHTML).not.toContain('Existing content in slot B');
+    expect(targetEl.innerHTML).toContain('DynamicComponent Content');
+  });
+
+  describe('reflectComponentType', () => {
+    it('should create an ComponentMirror for a standalone component', () => {
+      function transformFn() {}
+
       @Component({
-        selector: 'dynamic-comp',
-        template: 'DynamicComponent Content',
+        selector: 'standalone-component',
+        template: `
+          <ng-content></ng-content>
+          <ng-content select="content-selector-a"></ng-content>
+          <ng-content select="content-selector-b"></ng-content>
+          <ng-content></ng-content>
+        `,
+        inputs: ['input-a', 'input-b:input-alias-b'],
+        outputs: ['output-a', 'output-b:output-alias-b'],
       })
-      class DynamicComponent {
+      class StandaloneComponent {
+        @Input({alias: 'input-alias-c', transform: transformFn}) inputC: unknown;
+        @Input({isSignal: true} as Input) inputD = input(false);
       }
 
-      @Component({
-        selector: 'app',
-        template: `
-          <div id="dynamic-comp-root-a">
-            Existing content in slot A, which <b><i>includes</i> some HTML elements</b>.
-          </div>
-          <div id="dynamic-comp-root-b">
-            <p>
-              Existing content in slot B, which includes some HTML elements.
-            </p>
-          </div>
-        `,
-      })
-      class App {
-        constructor(public injector: Injector, public cfr: ComponentFactoryResolver) {}
+      const mirror = reflectComponentType(StandaloneComponent)!;
 
-        createDynamicComponent(target: any) {
-          const dynamicCompFactory = this.cfr.resolveComponentFactory(DynamicComponent);
-          dynamicCompFactory.create(this.injector, [], target);
+      expect(mirror.selector).toBe('standalone-component');
+      expect(mirror.type).toBe(StandaloneComponent);
+      expect(mirror.isStandalone).toEqual(true);
+      expect(mirror.inputs).toEqual([
+        {propName: 'input-a', templateName: 'input-a', isSignal: false},
+        {propName: 'input-b', templateName: 'input-alias-b', isSignal: false},
+        {
+          propName: 'inputC',
+          templateName: 'input-alias-c',
+          transform: transformFn,
+          isSignal: false,
+        },
+        {propName: 'inputD', templateName: 'inputD', isSignal: true},
+      ]);
+      expect(mirror.outputs).toEqual([
+        {propName: 'output-a', templateName: 'output-a'},
+        {propName: 'output-b', templateName: 'output-alias-b'},
+      ]);
+      expect(mirror.ngContentSelectors).toEqual([
+        '*',
+        'content-selector-a',
+        'content-selector-b',
+        '*',
+      ]);
+    });
+
+    it('should create an ComponentMirror for a non-standalone component', () => {
+      function transformFn() {}
+
+      @Component({
+        selector: 'non-standalone-component',
+        template: `
+          <ng-content></ng-content>
+          <ng-content select="content-selector-a"></ng-content>
+          <ng-content select="content-selector-b"></ng-content>
+          <ng-content></ng-content>
+        `,
+        inputs: ['input-a', 'input-b:input-alias-b'],
+        outputs: ['output-a', 'output-b:output-alias-b'],
+        standalone: false,
+      })
+      class NonStandaloneComponent {
+        @Input({alias: 'input-alias-c', transform: transformFn}) inputC: unknown;
+      }
+
+      const mirror = reflectComponentType(NonStandaloneComponent)!;
+
+      expect(mirror.selector).toBe('non-standalone-component');
+      expect(mirror.type).toBe(NonStandaloneComponent);
+      expect(mirror.isStandalone).toEqual(false);
+      expect(mirror.inputs).toEqual([
+        {propName: 'input-a', templateName: 'input-a', isSignal: false},
+        {propName: 'input-b', templateName: 'input-alias-b', isSignal: false},
+        {
+          propName: 'inputC',
+          templateName: 'input-alias-c',
+          transform: transformFn,
+          isSignal: false,
+        },
+      ]);
+      expect(mirror.outputs).toEqual([
+        {propName: 'output-a', templateName: 'output-a'},
+        {propName: 'output-b', templateName: 'output-alias-b'},
+      ]);
+      expect(mirror.ngContentSelectors).toEqual([
+        '*',
+        'content-selector-a',
+        'content-selector-b',
+        '*',
+      ]);
+    });
+
+    describe('error checking', () => {
+      it('should throw when provided class is not a component', () => {
+        class NotAnnotated {}
+
+        @Directive()
+        class ADirective {}
+
+        @Injectable()
+        class AnInjectiable {}
+
+        expect(reflectComponentType(NotAnnotated)).toBe(null);
+        expect(reflectComponentType(ADirective)).toBe(null);
+        expect(reflectComponentType(AnInjectiable)).toBe(null);
+      });
+    });
+  });
+
+  it('should attach debug info to component using ɵsetClassDebugInfo runtime', () => {
+    class Comp {
+      static ɵcmp = ɵɵdefineComponent({type: Comp, decls: 0, vars: 0, template: () => ''});
+    }
+    ɵsetClassDebugInfo(Comp, {
+      className: 'Comp',
+      filePath: 'comp.ts',
+      lineNumber: 11,
+      forbidOrphanRendering: true,
+    });
+
+    expect(Comp.ɵcmp.debugInfo).toEqual({
+      className: 'Comp',
+      filePath: 'comp.ts',
+      lineNumber: 11,
+      forbidOrphanRendering: true,
+    });
+  });
+
+  describe('required initiliazers', () => {
+    // The following tests are specifically not in the authoring subdirectory to ensure that AOT doesn't check (and throws) forbidden required reads.
+    it('should throw error if a required input is accessed too early', () => {
+      @Component({
+        selector: 'input-comp',
+        template: 'input:{{input()}}',
+      })
+      class InputComp {
+        input = input.required<number>({debugName: 'input'});
+
+        constructor() {
+          this.input();
         }
       }
 
-      // View Engine requires DynamicComponent to be in entryComponents.
-      @NgModule({
-        declarations: [App, DynamicComponent],
-        entryComponents: [App, DynamicComponent],
+      @Component({
+        template: `<input-comp [input]="value" />`,
+        imports: [InputComp],
       })
-      class AppModule {
+      class TestCmp {
+        value = 1;
       }
 
-      function _document(): any {
-        // Tell Ivy about the global document
-        ɵsetDocument(document);
-        return document;
+      expect(() => TestBed.createComponent(TestCmp)).toThrowError(
+        /Input "input" is required but no value is available yet/,
+      );
+    });
+
+    it('should throw if a required model input is accessed too early', () => {
+      @Directive({selector: '[dir]'})
+      class Dir {
+        value = model.required<number>();
+
+        constructor() {
+          this.value();
+        }
       }
 
-      TestBed.configureTestingModule({
-        imports: [AppModule],
-        providers: [
-          {provide: DOCUMENT, useFactory: _document, deps: []},
-          rendererProviders,
-        ],
-      });
+      @Component({
+        template: '<div [(value)]="value" dir></div>',
+        imports: [Dir],
+      })
+      class App {
+        value = 1;
+      }
 
-      const fixture = TestBed.createComponent(App);
-      fixture.detectChanges();
+      expect(() => TestBed.createComponent(App)).toThrowError(
+        /Model is required but no value is available yet/,
+      );
+    });
 
-      // Create an instance of DynamicComponent and provide host element *reference*
-      let targetEl = document.getElementById('dynamic-comp-root-a') !;
-      fixture.componentInstance.createDynamicComponent(targetEl);
-      fixture.detectChanges();
-      expect(targetEl.innerHTML).not.toContain('Existing content in slot A');
-      expect(targetEl.innerHTML).toContain('DynamicComponent Content');
+    it('should throw if required query is read in the constructor', () => {
+      @Component({
+        template: `<div #el></div>`,
+      })
+      class AppComponent {
+        divEl = viewChild.required<ElementRef<HTMLDivElement>>('el');
 
-      // Create an instance of DynamicComponent and provide host element *selector*
-      targetEl = document.getElementById('dynamic-comp-root-b') !;
-      fixture.componentInstance.createDynamicComponent('#dynamic-comp-root-b');
-      fixture.detectChanges();
-      expect(targetEl.innerHTML).not.toContain('Existing content in slot B');
-      expect(targetEl.innerHTML).toContain('DynamicComponent Content');
-    }
+        constructor() {
+          this.divEl();
+        }
+      }
 
-    it('with Renderer2',
-       () => runTestWithRenderer([{provide: RendererFactory2, useClass: DomRendererFactory2}]));
-
-    onlyInIvy('Renderer3 is supported only in Ivy')
-        .it('with Renderer3', () => runTestWithRenderer(
-                                  [{provide: RendererFactory2, useValue: domRendererFactory3}]));
+      // non-required query results are undefined before we run creation mode on the view queries
+      expect(() => {
+        TestBed.createComponent(AppComponent);
+      }).toThrowError(/NG0951: Child query result is required but no value is available/);
+    });
   });
 });

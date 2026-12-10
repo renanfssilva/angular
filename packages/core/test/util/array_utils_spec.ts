@@ -1,20 +1,33 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {KeyValueArray, arrayIndexOfSorted, arrayInsert, arrayInsert2, arrayInsertSorted, arrayRemoveSorted, arraySplice, flatten, keyValueArrayDelete, keyValueArrayGet, keyValueArrayIndexOf, keyValueArraySet} from '../../src/util/array_utils';
+import {
+  arrayIndexOfSorted,
+  arrayInsert,
+  arrayInsert2,
+  arraySplice,
+  flatten,
+  KeyValueArray,
+  keyValueArrayDelete,
+  keyValueArrayGet,
+  keyValueArrayIndexOf,
+  keyValueArraySet,
+} from '../../src/util/array_utils';
 
 describe('array_utils', () => {
-
   describe('flatten', () => {
+    it('should flatten an empty array', () => {
+      expect(flatten([])).toEqual([]);
+    });
 
-    it('should flatten an empty array', () => { expect(flatten([])).toEqual([]); });
-
-    it('should flatten a flat array', () => { expect(flatten([1, 2, 3])).toEqual([1, 2, 3]); });
+    it('should flatten a flat array', () => {
+      expect(flatten([1, 2, 3])).toEqual([1, 2, 3]);
+    });
 
     it('should flatten a nested array depth-first', () => {
       expect(flatten([1, [2], 3])).toEqual([1, 2, 3]);
@@ -60,7 +73,7 @@ describe('array_utils', () => {
       expectArrayInsert([0, 1, 2], 3, 'A').toEqual([0, 1, 2, 'A']);
     });
 
-    it('should insert items', () => {
+    it('should insert two items at once', () => {
       expectArrayInsert2([], 0, 'A', 'B').toEqual(['A', 'B']);
       expectArrayInsert2([0], 0, 'A', 'B').toEqual(['A', 'B', 0]);
       expectArrayInsert2([0], 1, 'A', 'B').toEqual([0, 'A', 'B']);
@@ -69,65 +82,15 @@ describe('array_utils', () => {
       expectArrayInsert2([0, 1, 2], 2, 'A', 'B').toEqual([0, 1, 'A', 'B', 2]);
       expectArrayInsert2([0, 1, 2], 3, 'A', 'B').toEqual([0, 1, 2, 'A', 'B']);
       expectArrayInsert2(['height', '1px', 'width', '2000px'], 0, 'color', 'red').toEqual([
-        'color', 'red', 'height', '1px', 'width', '2000px'
+        'color',
+        'red',
+        'height',
+        '1px',
+        'width',
+        '2000px',
       ]);
     });
   });
-
-  describe('arrayInsertSorted', () => {
-
-    it('should insert items don\'t allow duplicates', () => {
-      let a;
-      a = ['a', 'c', 'e', 'g', 'i'];
-      expect(arrayInsertSorted(a, 'a')).toEqual(0);
-      expect(a).toEqual(['a', 'c', 'e', 'g', 'i']);
-
-      a = ['a', 'c', 'e', 'g', 'i'];
-      expect(arrayInsertSorted(a, 'b')).toEqual(1);
-      expect(a).toEqual(['a', 'b', 'c', 'e', 'g', 'i']);
-
-      a = ['a', 'c', 'e', 'g', 'i'];
-      expect(arrayInsertSorted(a, 'c')).toEqual(1);
-      expect(a).toEqual(['a', 'c', 'e', 'g', 'i']);
-
-      a = ['a', 'c', 'e', 'g', 'i'];
-      expect(arrayInsertSorted(a, 'd')).toEqual(2);
-      expect(a).toEqual(['a', 'c', 'd', 'e', 'g', 'i']);
-
-      a = ['a', 'c', 'e', 'g', 'i'];
-      expect(arrayInsertSorted(a, 'e')).toEqual(2);
-      expect(a).toEqual(['a', 'c', 'e', 'g', 'i']);
-    });
-  });
-
-
-
-  describe('arrayRemoveSorted', () => {
-
-    it('should remove items', () => {
-      let a;
-      a = ['a', 'b', 'c', 'd', 'e'];
-      expect(arrayRemoveSorted(a, 'a')).toEqual(0);
-      expect(a).toEqual(['b', 'c', 'd', 'e']);
-
-      a = ['a', 'b', 'c', 'd', 'e'];
-      expect(arrayRemoveSorted(a, 'b')).toEqual(1);
-      expect(a).toEqual(['a', 'c', 'd', 'e']);
-
-      a = ['a', 'b', 'c', 'd', 'e'];
-      expect(arrayRemoveSorted(a, 'c')).toEqual(2);
-      expect(a).toEqual(['a', 'b', 'd', 'e']);
-
-      a = ['a', 'b', 'c', 'd', 'e'];
-      expect(arrayRemoveSorted(a, 'd')).toEqual(3);
-      expect(a).toEqual(['a', 'b', 'c', 'e']);
-
-      a = ['a', 'b', 'c', 'd', 'e'];
-      expect(arrayRemoveSorted(a, 'e')).toEqual(4);
-      expect(a).toEqual(['a', 'b', 'c', 'd']);
-    });
-  });
-
 
   describe('arrayIndexOfSorted', () => {
     it('should get index of', () => {

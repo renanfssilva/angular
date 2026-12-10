@@ -1,42 +1,68 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {$} from 'protractor';
-import {runBenchmark, verifyNoBrowserErrors} from '../../../e2e_util/perf_util';
+import {By, type WebDriver} from 'selenium-webdriver';
+import {runBenchmark, useWebDriver, verifyNoBrowserErrors} from '../../../utilities/index.js';
 
 interface Worker {
   id: string;
-  prepare?(): void;
-  work(): void;
+  prepare?(driver: WebDriver): Promise<void>;
+  work(driver: WebDriver): Promise<void>;
 }
 
 const Create1KWorker: Worker = {
   id: 'create1K',
-  prepare: () => $('#deleteAll').click(),
-  work: () => $('#create1KRows').click()
+  prepare: async (driver) => {
+    await driver.findElement(By.css('#deleteAll')).click();
+  },
+  work: async (driver) => {
+    await driver.findElement(By.css('#create1KRows')).click();
+  },
 };
 
 const Delete1KWorker: Worker = {
   id: 'delete1K',
-  prepare: () => $('#create1KRows').click(),
-  work: () => { $('#deleteAll').click(); }
+  prepare: async (driver) => {
+    await driver.findElement(By.css('#create1KRows')).click();
+  },
+  work: async (driver) => {
+    await driver.findElement(By.css('#deleteAll')).click();
+  },
+};
+
+const SelectWorker: Worker = {
+  id: 'select',
+  prepare: async (driver) => {
+    await driver.findElement(By.css('#create1KRows')).click();
+  },
+  work: async (driver) => {
+    await driver.findElement(By.css('tbody>tr:nth-of-type(2)>td:nth-of-type(2)>a')).click();
+  },
 };
 
 const UpdateWorker: Worker = {
   id: 'update',
-  prepare: () => $('#create1KRows').click(),
-  work: () => { $('#update').click(); }
+  prepare: async (driver) => {
+    await driver.findElement(By.css('#create1KRows')).click();
+  },
+  work: async (driver) => {
+    await driver.findElement(By.css('#update')).click();
+  },
 };
 
 const SwapWorker: Worker = {
   id: 'swap',
-  prepare: () => $('#create1KRows').click(),
-  work: () => { $('#swap').click(); }
+  prepare: async (driver) => {
+    await driver.findElement(By.css('#create1KRows')).click();
+  },
+  work: async (driver) => {
+    await driver.findElement(By.css('#swap')).click();
+  },
 };
 
 // In order to make sure that we don't change the ids of the benchmarks, we need to
@@ -45,34 +71,47 @@ const SwapWorker: Worker = {
 // name. e.g. "largeTable.ng2_switch.createDestroy". We determine the name of the
 // Bazel package where this test runs from the current test target. The Bazel target
 // looks like: "//modules/benchmarks/src/largetable/{pkg_name}:{target_name}".
-const testPackageName = process.env['BAZEL_TARGET'] !.split(':')[0].split('/').pop();
+const testPackageName = process.env['JS_BINARY__TARGET']!.split(':')[0].split('/').pop();
 
 describe('js-web-frameworks benchmark perf', () => {
+  const ctx = useWebDriver({enablePerfLogging: true});
 
-  afterEach(verifyNoBrowserErrors);
+  afterEach(async () => {
+    await verifyNoBrowserErrors(ctx.driver);
+  });
 
-  [Create1KWorker, Delete1KWorker, UpdateWorker, SwapWorker].forEach((worker) => {
+  [Create1KWorker, Delete1KWorker, UpdateWorker, SelectWorker, SwapWorker].forEach((worker) => {
     describe(worker.id, () => {
-      it(`should run benchmark for ${testPackageName}`, async() => {
+      it(`should run benchmark for ${testPackageName}`, async () => {
         await runTableBenchmark({
+          driver: ctx.driver,
+          baseUrl: ctx.baseUrl,
           id: `js-web-frameworks.${testPackageName}.${worker.id}`,
           url: '/',
           ignoreBrowserSynchronization: true,
-          worker: worker
+          worker: worker,
         });
       });
     });
   });
 });
 
-function runTableBenchmark(
-    config: {id: string, url: string, ignoreBrowserSynchronization?: boolean, worker: Worker}) {
+function runTableBenchmark(config: {
+  driver: WebDriver;
+  baseUrl: string;
+  id: string;
+  url: string;
+  ignoreBrowserSynchronization?: boolean;
+  worker: Worker;
+}) {
   return runBenchmark({
+    driver: config.driver,
+    baseUrl: config.baseUrl,
     id: config.id,
     url: config.url,
     ignoreBrowserSynchronization: config.ignoreBrowserSynchronization,
     params: [],
-    prepare: config.worker.prepare,
-    work: config.worker.work
+    prepare: config.worker.prepare ? () => config.worker.prepare!(config.driver) : undefined,
+    work: () => config.worker.work(config.driver),
   });
 }

@@ -2,21 +2,27 @@
   "name": "@angular/common",
   "version": "0.0.0-PLACEHOLDER",
   "description": "Angular - commonly needed directives and services",
-  "main": "./bundles/common.umd.js",
-  "module": "./fesm5/common.js",
-  "es2015": "./fesm2015/common.js",
-  "esm5": "./esm5/common.js",
-  "esm2015": "./esm2015/common.js",
-  "fesm5": "./fesm5/common.js",
-  "fesm2015": "./fesm2015/common.js",
-  "typings": "./common.d.ts",
   "author": "angular",
   "license": "MIT",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0 || >=26.0.0"
+  },
   "locales": "locales",
+  "dependencies": {
+    "tslib": "^2.3.0"
+  },
+  "exports": {
+    "./locales/global/*": {
+      "default": "./locales/global/*.js"
+    },
+    "./locales/*": {
+      "types": "./locales/*.d.ts",
+      "default": "./locales/*.js"
+    }
+  },
   "peerDependencies": {
-    "rxjs": "^6.5.3",
     "@angular/core": "0.0.0-PLACEHOLDER",
-    "tslib": "^1.10.0"
+    "rxjs": "^6.5.3 || ^7.4.0"
   },
   "repository": {
     "type": "git",
@@ -29,8 +35,5 @@
   "sideEffects": [
     "**/global/*.js",
     "**/closure-locale.*"
-  ],
-  "publishConfig":{
-    "registry":"https://wombat-dressing-room.appspot.com"
-  }
+  ]
 }

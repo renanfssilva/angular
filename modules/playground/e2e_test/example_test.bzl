@@ -1,30 +1,30 @@
-load("//tools:defaults.bzl", "protractor_web_test_suite", "ts_library")
+load("//tools:defaults.bzl", "ts_project", "webdriver_test")
 
-def example_test(name, srcs, server, data = [], **kwargs):
-    ts_library(
+def example_test(
+        name,
+        srcs,
+        server,
+        data = [],
+        deps = [],
+        external = [],
+        tsconfig = "//modules/playground:tsconfig_e2e"):
+    ts_project(
         name = "%s_lib" % name,
         testonly = True,
         srcs = srcs,
-        tsconfig = "//modules/playground:tsconfig-e2e.json",
-        deps = [
-            "//modules/e2e_util",
-            "//packages/private/testing",
-            "@npm//@types/jasminewd2",
-            "@npm//@types/selenium-webdriver",
-            "@npm//protractor",
+        tsconfig = tsconfig,
+        deps = deps + [
+            "//modules:node_modules/@types/jasmine",
+            "//modules:node_modules/@types/selenium-webdriver",
+            "//modules:node_modules/selenium-webdriver",
+            "//packages/examples/test-utils:test-utils",
         ],
     )
 
-    protractor_web_test_suite(
-        name = "protractor_tests",
-        data = data,
-        on_prepare = "//modules/playground/e2e_test:start-server.js",
+    webdriver_test(
+        name = name,
         server = server,
-        deps = [
-            ":%s_lib" % name,
-            "@npm//selenium-webdriver",
-            "@npm//yargs",
-            "@npm//source-map",
-        ],
-        **kwargs
+        data = data,
+        external = external,
+        deps = [":%s_lib" % name],
     )

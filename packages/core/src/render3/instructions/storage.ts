@@ -1,26 +1,13 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
-import {HEADER_OFFSET, LView, TView} from '../interfaces/view';
+import {HEADER_OFFSET} from '../interfaces/view';
 import {getContextLView} from '../state';
 import {load} from '../util/view_utils';
-
-
-/** Store a value in the `data` at a given `index`. */
-export function store<T>(tView: TView, lView: LView, index: number, value: T): void {
-  // We don't store any static data for local variables, so the first time
-  // we see the template, we should store as null to avoid a sparse array
-  const adjustedIndex = index + HEADER_OFFSET;
-  if (adjustedIndex >= tView.data.length) {
-    tView.data[adjustedIndex] = null;
-    tView.blueprint[adjustedIndex] = null;
-  }
-  lView[adjustedIndex] = value;
-}
 
 /**
  * Retrieves a local reference from the current contextViewData.
@@ -34,5 +21,5 @@ export function store<T>(tView: TView, lView: LView, index: number, value: T): v
  */
 export function ɵɵreference<T>(index: number) {
   const contextLView = getContextLView();
-  return load<T>(contextLView, index);
+  return load<T>(contextLView, HEADER_OFFSET + index);
 }

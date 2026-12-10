@@ -1,26 +1,27 @@
 /**
-*@license
-*Copyright Google Inc. All Rights Reserved.
-*
-*Use of this source code is governed by an MIT-style license that can be
-*found in the LICENSE file at https://angular.io/license
-*/
+ * @license
+ * Copyright Google LLC All Rights Reserved.
+ *
+ * Use of this source code is governed by an MIT-style license that can be
+ * found in the LICENSE file at https://angular.dev/license
+ */
 
-import {Compiler, Injectable, Injector, NgModuleFactoryLoader, NgModuleRef, OnDestroy} from '@angular/core';
-import {Observable, Subscription, from, of } from 'rxjs';
-import {catchError, concatMap, filter, map, mergeAll, mergeMap} from 'rxjs/operators';
+import {EnvironmentInjector, Injectable, OnDestroy, Service} from '@angular/core';
+import {from, Observable, of, Subscription} from 'rxjs';
+import {catchError, concatMap, filter, mergeAll, mergeMap} from 'rxjs/operators';
 
-import {LoadedRouterConfig, Route, Routes} from './config';
-import {Event, NavigationEnd, RouteConfigLoadEnd, RouteConfigLoadStart} from './events';
+import {Event, NavigationEnd} from './events';
+import {LoadedRouterConfig, Route, Routes} from './models';
 import {Router} from './router';
 import {RouterConfigLoader} from './router_config_loader';
-
+import {DeferredInjector, hasUnloadedConfig, hydrateRouteInjectors} from './utils/config';
 
 /**
  * @description
  *
  * Provides a preloading strategy.
  *
+ * @see [Preloading strategy](guide/routing/customizing-route-behavior#preloading-strategy)
  * @publicApi
  */
 export abstract class PreloadingStrategy {
@@ -32,15 +33,30 @@ export abstract class PreloadingStrategy {
  *
  * Provides a preloading strategy that preloads all modules as quickly as possible.
  *
+ * ```ts
+ * RouterModule.forRoot(routes, {preloadingStrategy: PreloadAllModules})
  * ```
- * RouteModule.forRoot(ROUTES, {preloadingStrategy: PreloadAllModules})
+ *
+ * ```ts
+ * export const appConfig: ApplicationConfig = {
+ * providers: [
+ *   provideRouter(
+ *     routes,
+ *     withPreloading(PreloadAllModules)
+ *   )
+ * ]
+ * };
  * ```
+ *
+ *
+ * @see [Preloading strategy](guide/routing/customizing-route-behavior#preloading-strategy)
  *
  * @publicApi
  */
+@Service()
 export class PreloadAllModules implements PreloadingStrategy {
   preload(route: Route, fn: () => Observable<any>): Observable<any> {
-    return fn().pipe(catchError(() => of (null)));
+    return fn().pipe(catchError(() => of(null)));
   }
 }
 
@@ -51,10 +67,15 @@ export class PreloadAllModules implements PreloadingStrategy {
  *
  * This strategy is enabled by default.
  *
+ * @see [Preloading strategy](guide/routing/customizing-route-behavior#preloading-strategy)
+ *
  * @publicApi
  */
+@Service()
 export class NoPreloading implements PreloadingStrategy {
-  preload(route: Route, fn: () => Observable<any>): Observable<any> { return of (null); }
+  preload(route: Route, fn: () => Observable<any>): Observable<any> {
+    return of(null);
+  }
 }
 
 /**
@@ -69,65 +90,126 @@ export class NoPreloading implements PreloadingStrategy {
  *
  * @publicApi
  */
-@Injectable()
+@Injectable({providedIn: 'root'})
 export class RouterPreloader implements OnDestroy {
-  private loader: RouterConfigLoader;
-  // TODO(issue/24571): remove '!'.
-  private subscription !: Subscription;
+  private subscription?: Subscription;
 
   constructor(
-      private router: Router, moduleLoader: NgModuleFactoryLoader, compiler: Compiler,
-      private injector: Injector, private preloadingStrategy: PreloadingStrategy) {
-    const onStartLoad = (r: Route) => router.triggerEvent(new RouteConfigLoadStart(r));
-    const onEndLoad = (r: Route) => router.triggerEvent(new RouteConfigLoadEnd(r));
-
-    this.loader = new RouterConfigLoader(moduleLoader, compiler, onStartLoad, onEndLoad);
-  }
+    private router: Router,
+    private injector: EnvironmentInjector,
+    private preloadingStrategy: PreloadingStrategy,
+    private loader: RouterConfigLoader,
+  ) {}
 
   setUpPreloading(): void {
-    this.subscription =
-        this.router.events
-            .pipe(filter((e: Event) => e instanceof NavigationEnd), concatMap(() => this.preload()))
-            .subscribe(() => {});
+    this.subscription = this.router.events
+      .pipe(
+        filter((e: Event) => e instanceof NavigationEnd),
+        concatMap(() => this.preload()),
+      )
+      .subscribe(() => {});
   }
 
   preload(): Observable<any> {
-    const ngModule = this.injector.get(NgModuleRef);
-    return this.processRoutes(ngModule, this.router.config);
+    return this.processRoutes(this.injector, this.router.config);
   }
 
-  // TODO(jasonaden): This class relies on code external to the class to call setUpPreloading. If
-  // this hasn't been done, ngOnDestroy will fail as this.subscription will be undefined. This
-  // should be refactored.
-  ngOnDestroy(): void { this.subscription.unsubscribe(); }
+  /** @docs-private */
+  ngOnDestroy(): void {
+    this.subscription?.unsubscribe();
+  }
 
-  private processRoutes(ngModule: NgModuleRef<any>, routes: Routes): Observable<void> {
-    const res: Observable<any>[] = [];
+  private processRoutes(
+    injector: EnvironmentInjector,
+    routes: Routes,
+    deferred?: DeferredInjector,
+  ): Observable<void> {
+    const res: Observable<void>[] = [];
     for (const route of routes) {
-      // we already have the config loaded, just recurse
-      if (route.loadChildren && !route.canLoad && route._loadedConfig) {
-        const childConfig = route._loadedConfig;
-        res.push(this.processRoutes(childConfig.module, childConfig.routes));
+      const pendingConfig = hasUnloadedConfig(route);
+      let routeInjector: EnvironmentInjector;
+      let childInjector: EnvironmentInjector;
+      let routeDeferred: DeferredInjector | undefined;
 
-        // no config loaded, fetch the config
-      } else if (route.loadChildren && !route.canLoad) {
-        res.push(this.preloadConfig(ngModule, route));
+      // TODO(v23): Once loadComponent and loadChildren run in the root injector in 3p and canLoad
+      // is removed, stop creating/passing route injectors during preloading except when
+      // `loadChildren` resolves to an `NgModuleFactory`.
+      if (deferred || pendingConfig) {
+        routeInjector = childInjector = injector;
+        routeDeferred = deferred
+          ? {baseInjector: deferred.baseInjector, routes: [...deferred.routes, route]}
+          : {baseInjector: injector, routes: [route]};
+      } else {
+        ({routeInjector, childInjector} = hydrateRouteInjectors(route, injector));
+      }
 
-        // recurse into children
-      } else if (route.children) {
-        res.push(this.processRoutes(ngModule, route.children));
+      // Note that `canLoad` is only checked as a condition that prevents `loadChildren` and not
+      // `loadComponent`. `canLoad` guards only block loading of child routes by design. This
+      // happens as a consequence of needing to descend into children for route matching immediately
+      // while component loading is deferred until route activation. Because `canLoad` guards can
+      // have side effects, we cannot execute them here so we instead skip preloading altogether
+      // when present. Lastly, it remains to be decided whether `canLoad` should behave this way
+      // at all. Code splitting and lazy loading is separate from client-side authorization checks
+      // and should not be used as a security measure to prevent loading of code.
+      // TODO(v23): Remove `canLoad` check once removed from 3p.
+      const preloadChildren = Boolean(
+        route.loadChildren && !route._loadedRoutes && (route as any).canLoad === undefined,
+      );
+      if (preloadChildren || (route.loadComponent && !route._loadedComponent) || pendingConfig) {
+        res.push(this.preloadConfig(routeInjector, route, preloadChildren, routeDeferred));
+      }
+      if (route.children || route._loadedRoutes) {
+        res.push(
+          this.processRoutes(
+            childInjector,
+            (route.children ?? route._loadedRoutes)!,
+            routeDeferred,
+          ),
+        );
       }
     }
-    return from(res).pipe(mergeAll(), map((_) => void 0));
+    return from(res).pipe(mergeAll());
   }
 
-  private preloadConfig(ngModule: NgModuleRef<any>, route: Route): Observable<void> {
+  private preloadConfig(
+    injector: EnvironmentInjector,
+    route: Route,
+    preloadChildren: boolean,
+    deferred?: DeferredInjector,
+  ): Observable<void> {
     return this.preloadingStrategy.preload(route, () => {
-      const loaded$ = this.loader.load(ngModule.injector, route);
-      return loaded$.pipe(mergeMap((config: LoadedRouterConfig) => {
-        route._loadedConfig = config;
-        return this.processRoutes(config.module, config.routes);
-      }));
+      if (injector.destroyed) {
+        return of(null);
+      }
+      const loaders: Observable<unknown>[] = [];
+      if (hasUnloadedConfig(route)) {
+        loaders.push(from(this.loader.loadConfig(route)));
+      }
+      if (route.loadComponent && !route._loadedComponent) {
+        loaders.push(from(this.loader.loadComponent(injector, route)));
+      }
+      if (preloadChildren) {
+        loaders.push(
+          from(
+            this.loader.loadChildren(
+              injector,
+              route,
+              deferred ? () => this.loader.hydrateRoutes(deferred) : undefined,
+            ),
+          ).pipe(
+            mergeMap((config: LoadedRouterConfig) =>
+              // If the loaded config was a module, use that as the module/module injector going
+              // forward. Otherwise, continue using the current module/module injector.
+              this.processRoutes(
+                config.injector ?? injector,
+                config.routes,
+                config.injector ? undefined : deferred,
+              ),
+            ),
+          ),
+        );
+      }
+      return from(loaders).pipe(mergeAll()) as Observable<void>;
     });
   }
 }

@@ -1,13 +1,14 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
 import {Pipe, PipeTransform} from '@angular/core';
-import {invalidPipeArgumentError} from './invalid_pipe_argument_error';
+
+import {invalidPipeArgumentError} from './utils';
 
 /**
  * @ngModule CommonModule
@@ -42,9 +43,14 @@ import {invalidPipeArgumentError} from './invalid_pipe_argument_error';
  *
  * {@example common/pipes/ts/slice_pipe.ts region='SlicePipe_string'}
  *
+ * @see [Built-in Pipes](guide/templates/pipes#built-in-pipes)
+ *
  * @publicApi
  */
-@Pipe({name: 'slice', pure: false})
+@Pipe({
+  name: 'slice',
+  pure: false,
+})
 export class SlicePipe implements PipeTransform {
   /**
    * @param value a list or a string to be sliced.
@@ -62,18 +68,27 @@ export class SlicePipe implements PipeTransform {
    *   - **if negative**: return all items before `end` index from the end of the list or string.
    */
   transform<T>(value: ReadonlyArray<T>, start: number, end?: number): Array<T>;
+  transform(value: null | undefined, start: number, end?: number): null;
+  transform<T>(
+    value: ReadonlyArray<T> | null | undefined,
+    start: number,
+    end?: number,
+  ): Array<T> | null;
   transform(value: string, start: number, end?: number): string;
-  transform(value: null, start: number, end?: number): null;
-  transform(value: undefined, start: number, end?: number): undefined;
-  transform(value: any, start: number, end?: number): any {
-    if (value == null) return value;
+  transform(value: string | null | undefined, start: number, end?: number): string | null;
+  transform<T>(
+    value: ReadonlyArray<T> | string | null | undefined,
+    start: number,
+    end?: number,
+  ): Array<T> | string | null {
+    if (value == null) return null;
 
-    if (!this.supports(value)) {
+    const supports = typeof value === 'string' || Array.isArray(value);
+
+    if (!supports) {
       throw invalidPipeArgumentError(SlicePipe, value);
     }
 
     return value.slice(start, end);
   }
-
-  private supports(obj: any): boolean { return typeof obj === 'string' || Array.isArray(obj); }
 }

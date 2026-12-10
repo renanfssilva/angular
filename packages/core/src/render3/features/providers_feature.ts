@@ -1,11 +1,11 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
-import {ProcessProvidersFunction, Provider} from '../../di/interface/provider';
+import {Provider} from '../../di/interface/provider';
 import {providersResolver} from '../di_setup';
 import {DirectiveDef} from '../interfaces/definition';
 
@@ -32,7 +32,7 @@ import {DirectiveDef} from '../interfaces/definition';
  *        ɵɵtextInterpolate(ctx.greeter.greet());
  *      }
  *    },
- *    features: [ProvidersFeature([GreeterDE])]
+ *    features: [ɵɵProvidersFeature([GreeterDE])]
  *  });
  * }
  * ```
@@ -41,14 +41,18 @@ import {DirectiveDef} from '../interfaces/definition';
  *
  * @codeGenApi
  */
-export function ɵɵProvidersFeature<T>(providers: Provider[], viewProviders: Provider[] = []) {
+export function ɵɵProvidersFeature<T>(providers: Provider[], viewProviders?: Provider[]) {
   return (definition: DirectiveDef<T>) => {
-    definition.providersResolver =
-        (def: DirectiveDef<T>, processProvidersFn?: ProcessProvidersFunction) => {
-          return providersResolver(
-              def,                                                             //
-              processProvidersFn ? processProvidersFn(providers) : providers,  //
-              viewProviders);
-        };
+    definition.providersResolver = (def, processProvidersFn) =>
+      providersResolver(def, processProvidersFn ? processProvidersFn(providers) : providers, false);
+
+    if (viewProviders) {
+      definition.viewProvidersResolver = (def, processProvidersFn) =>
+        providersResolver(
+          def,
+          processProvidersFn ? processProvidersFn(viewProviders) : viewProviders,
+          true,
+        );
+    }
   };
 }

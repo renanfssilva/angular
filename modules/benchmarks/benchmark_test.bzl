@@ -1,29 +1,23 @@
-load("//tools:defaults.bzl", "protractor_web_test_suite")
+load("//tools:defaults.bzl", "webdriver_test")
 
 """
-  Macro that can be used to define a benchmark test. This differentiates from
-  a normal Protractor test suite because we specify a custom "perf" configuration
-  that sets up "@angular/benchpress". Benchmark test targets will not run on CI
-  unless explicitly requested.
+  Macro that can be used to define a benchmark test in `modules/benchmarks`.
 """
 
-def benchmark_test(name, server, tags = [], **kwargs):
-    protractor_web_test_suite(
+def benchmark_test(name, deps = [], server = None, tags = []):
+    webdriver_test(
         name = name,
-        configuration = "//:protractor-perf.conf.js",
-        data = [
-            "//packages/benchpress",
-        ],
-        on_prepare = "//modules/benchmarks:start-server.js",
+        deps = deps,
         server = server,
         # Benchmark targets should not run on CI by default.
         tags = tags + [
+            "benchmark-test",
             "manual",
             "no-remote-exec",
         ],
-        test_suite_tags = [
-            "manual",
-            "no-remote-exec",
+        data = [
+            "//modules:node_modules/@angular/benchpress",
+            "//modules:node_modules/tslib",
         ],
-        **kwargs
+        external = ["@angular/benchpress"],
     )

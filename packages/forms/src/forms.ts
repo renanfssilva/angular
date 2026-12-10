@@ -1,9 +1,9 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
 /**
@@ -16,7 +16,6 @@
  * Forms providers are not included in default providers; you must import these providers
  * explicitly.
  */
-
 
 export {ɵInternalFormsSharedModule} from './directives';
 export {AbstractControlDirective} from './directives/abstract_control_directive';
@@ -37,16 +36,101 @@ export {RadioControlValueAccessor} from './directives/radio_control_value_access
 export {RangeValueAccessor} from './directives/range_value_accessor';
 export {FormControlDirective} from './directives/reactive_directives/form_control_directive';
 export {FormControlName} from './directives/reactive_directives/form_control_name';
+export {AbstractFormDirective} from './directives/reactive_directives/abstract_form.directive';
+export {FormArrayDirective} from './directives/reactive_directives/form_array_directive';
 export {FormGroupDirective} from './directives/reactive_directives/form_group_directive';
-export {FormArrayName} from './directives/reactive_directives/form_group_name';
-export {FormGroupName} from './directives/reactive_directives/form_group_name';
-export {NgSelectOption, SelectControlValueAccessor} from './directives/select_control_value_accessor';
-export {SelectMultipleControlValueAccessor} from './directives/select_multiple_control_value_accessor';
-export {ɵNgSelectMultipleOption} from './directives/select_multiple_control_value_accessor';
-export {AsyncValidator, AsyncValidatorFn, CheckboxRequiredValidator, EmailValidator, MaxLengthValidator, MinLengthValidator, PatternValidator, RequiredValidator, ValidationErrors, Validator, ValidatorFn} from './directives/validators';
-export {FormBuilder} from './form_builder';
-export {AbstractControl, AbstractControlOptions, FormArray, FormControl, FormGroup} from './model';
+export {FormArrayName, FormGroupName} from './directives/reactive_directives/form_group_name';
+export {
+  NgSelectOption,
+  SelectControlValueAccessor,
+} from './directives/select_control_value_accessor';
+export {
+  SelectMultipleControlValueAccessor,
+  ɵNgSelectMultipleOption,
+} from './directives/select_multiple_control_value_accessor';
+export {
+  selectValueAccessor as ɵselectValueAccessor,
+  SetDisabledStateOption,
+  ɵFORM_CONTROL_INTEGRATION,
+  ɵFormControlIntegration,
+} from './directives/shared';
+export {
+  AsyncValidator,
+  AsyncValidatorFn,
+  CheckboxRequiredValidator,
+  EmailValidator,
+  MaxLengthValidator,
+  MaxValidator,
+  MinLengthValidator,
+  MinValidator,
+  PatternValidator,
+  RequiredValidator,
+  ValidationErrors,
+  Validator,
+  ValidatorFn,
+} from './directives/validators';
+export {
+  ControlConfig,
+  FormBuilder,
+  NonNullableFormBuilder,
+  UntypedFormBuilder,
+  ɵElement,
+} from './form_builder';
+export {
+  AbstractControl,
+  AbstractControlOptions,
+  ControlEvent,
+  FormControlStatus,
+  FormResetEvent,
+  FormSubmittedEvent,
+  isAbstractControl as ɵisAbstractControl,
+  PristineChangeEvent,
+  StatusChangeEvent,
+  TouchedChangeEvent,
+  ValueChangeEvent,
+  ɵCoerceStrArrToNumArr,
+  ɵGetProperty,
+  ɵNavigate,
+  ɵRawValue,
+  ɵTokenize,
+  ɵTypedOrUntyped,
+  ɵValue,
+  ɵWriteable,
+} from './model/abstract_model';
+export {
+  FormArray,
+  isFormArray,
+  UntypedFormArray,
+  ɵFormArrayRawValue,
+  ɵFormArrayValue,
+} from './model/form_array';
+export {
+  FormControl,
+  FormControlOptions,
+  FormControlState,
+  isFormControl,
+  UntypedFormControl,
+  ɵFormControlCtor,
+} from './model/form_control';
+export {
+  FormGroup,
+  FormRecord,
+  isFormGroup,
+  isFormRecord,
+  UntypedFormGroup,
+  ɵFormGroupRawValue,
+  ɵFormGroupValue,
+  ɵOptionalKeys,
+} from './model/form_group';
 export {NG_ASYNC_VALIDATORS, NG_VALIDATORS, Validators} from './validators';
 export {VERSION} from './version';
+
+export {
+  isNativeFormElement as ɵisNativeFormElement,
+  elementAcceptsMinMax as ɵelementAcceptsMinMax,
+  isTextualFormElement as ɵisTextualFormElement,
+  setNativeDomProperty as ɵsetNativeDomProperty,
+  type NativeFormControl as ɵNativeFormControl,
+} from './directives/native';
 
 export * from './form_providers';

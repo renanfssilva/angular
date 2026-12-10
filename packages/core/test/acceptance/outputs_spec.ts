@@ -1,52 +1,73 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
 import {CommonModule} from '@angular/common';
-import {Component, Directive, EventEmitter, Input, OnDestroy, Output, ViewChild} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
+import {
+  Component,
+  Directive,
+  EventEmitter,
+  Input,
+  OnDestroy,
+  Output,
+  signal,
+  ViewChild,
+} from '../../src/core';
+import {TestBed} from '../../testing';
 
 describe('outputs', () => {
-  @Component({selector: 'button-toggle', template: ''})
+  @Component({
+    selector: 'button-toggle',
+    template: '',
+  })
   class ButtonToggle {
-    @Output('change')
-    change = new EventEmitter();
+    @Output('change') change = new EventEmitter<void>();
 
-    @Output('reset')
-    resetStream = new EventEmitter();
+    @Output('reset') resetStream = new EventEmitter<void>();
   }
 
-  @Directive({selector: '[otherDir]'})
+  @Directive({
+    selector: '[otherDir]',
+  })
   class OtherDir {
-    @Output('change')
-    changeStream = new EventEmitter();
+    @Output('change') changeStream = new EventEmitter<void>();
   }
 
-  @Component({selector: 'destroy-comp', template: ''})
+  @Component({
+    selector: 'destroy-comp',
+    template: '',
+  })
   class DestroyComp implements OnDestroy {
     events: string[] = [];
-    ngOnDestroy() { this.events.push('destroy'); }
+    ngOnDestroy() {
+      this.events.push('destroy');
+    }
   }
 
-  @Directive({selector: '[myButton]'})
+  @Directive({
+    selector: '[myButton]',
+  })
   class MyButton {
-    @Output()
-    click = new EventEmitter();
+    @Output() click = new EventEmitter<void>();
   }
 
   it('should call component output function when event is emitted', () => {
     let counter = 0;
 
-    @Component({template: '<button-toggle (change)="onChange()"></button-toggle>'})
+    @Component({
+      template: '<button-toggle (change)="onChange()"></button-toggle>',
+      imports: [ButtonToggle],
+    })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
-      onChange() { counter++; }
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
+      onChange() {
+        counter++;
+      }
     }
-    TestBed.configureTestingModule({declarations: [App, ButtonToggle]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -61,14 +82,19 @@ describe('outputs', () => {
     let counter = 0;
     let resetCounter = 0;
 
-    @Component(
-        {template: '<button-toggle (change)="onChange()" (reset)="onReset()"></button-toggle>'})
+    @Component({
+      template: '<button-toggle (change)="onChange()" (reset)="onReset()"></button-toggle>',
+      imports: [ButtonToggle],
+    })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
-      onChange() { counter++; }
-      onReset() { resetCounter++; }
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
+      onChange() {
+        counter++;
+      }
+      onReset() {
+        resetCounter++;
+      }
     }
-    TestBed.configureTestingModule({declarations: [App, ButtonToggle]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -80,12 +106,14 @@ describe('outputs', () => {
   });
 
   it('should eval component output expression when event is emitted', () => {
-    @Component({template: '<button-toggle (change)="counter = counter + 1"></button-toggle>'})
+    @Component({
+      template: '<button-toggle (change)="counter = counter + 1"></button-toggle>',
+      imports: [ButtonToggle],
+    })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
       counter = 0;
     }
-    TestBed.configureTestingModule({declarations: [App, ButtonToggle]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -99,15 +127,18 @@ describe('outputs', () => {
   it('should unsubscribe from output when view is destroyed', () => {
     let counter = 0;
 
-    @Component(
-        {template: '<button-toggle *ngIf="condition" (change)="onChange()"></button-toggle>'})
+    @Component({
+      template: '<button-toggle *ngIf="condition" (change)="onChange()"></button-toggle>',
+      imports: [ButtonToggle, CommonModule],
+    })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
       condition = true;
 
-      onChange() { counter++; }
+      onChange() {
+        counter++;
+      }
     }
-    TestBed.configureTestingModule({imports: [CommonModule], declarations: [App, ButtonToggle]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const buttonToggle = fixture.componentInstance.buttonToggle;
@@ -130,16 +161,18 @@ describe('outputs', () => {
         <div *ngIf="condition">
           <button-toggle *ngIf="condition2" (change)="onChange()"></button-toggle>
         </div>
-      `
+      `,
+      imports: [ButtonToggle, CommonModule],
     })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
       condition = true;
       condition2 = true;
 
-      onChange() { counter++; }
+      onChange() {
+        counter++;
+      }
     }
-    TestBed.configureTestingModule({imports: [CommonModule], declarations: [App, ButtonToggle]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const buttonToggle = fixture.componentInstance.buttonToggle;
@@ -165,18 +198,21 @@ describe('outputs', () => {
           <button-toggle (change)="onChange()"></button-toggle>
           <destroy-comp></destroy-comp>
         </div>
-      `
+      `,
+      imports: [ButtonToggle, CommonModule, DestroyComp],
     })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
-      @ViewChild(DestroyComp) destroyComp !: DestroyComp;
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
+      @ViewChild(DestroyComp) destroyComp!: DestroyComp;
       condition = true;
 
-      onClick() { clickCounter++; }
-      onChange() { changeCounter++; }
+      onClick() {
+        clickCounter++;
+      }
+      onChange() {
+        changeCounter++;
+      }
     }
-    TestBed.configureTestingModule(
-        {imports: [CommonModule], declarations: [App, ButtonToggle, DestroyComp]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const {buttonToggle, destroyComp} = fixture.componentInstance;
@@ -204,12 +240,16 @@ describe('outputs', () => {
   it('should fire event listeners along with outputs if they match', () => {
     let counter = 0;
 
-    @Component({template: '<button myButton (click)="onClick()">Click me</button>'})
+    @Component({
+      template: '<button myButton (click)="onClick()">Click me</button>',
+      imports: [MyButton],
+    })
     class App {
-      @ViewChild(MyButton) buttonDir !: MyButton;
-      onClick() { counter++; }
+      @ViewChild(MyButton) buttonDir!: MyButton;
+      onClick() {
+        counter++;
+      }
     }
-    TestBed.configureTestingModule({declarations: [App, MyButton]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -226,13 +266,17 @@ describe('outputs', () => {
   it('should work with two outputs of the same name', () => {
     let counter = 0;
 
-    @Component({template: '<button-toggle (change)="onChange()" otherDir></button-toggle>'})
+    @Component({
+      template: '<button-toggle (change)="onChange()" otherDir></button-toggle>',
+      imports: [ButtonToggle, OtherDir],
+    })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
-      @ViewChild(OtherDir) otherDir !: OtherDir;
-      onChange() { counter++; }
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
+      @ViewChild(OtherDir) otherDir!: OtherDir;
+      onChange() {
+        counter++;
+      }
     }
-    TestBed.configureTestingModule({declarations: [App, ButtonToggle, OtherDir]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
 
@@ -246,31 +290,34 @@ describe('outputs', () => {
   it('should work with an input and output of the same name', () => {
     let counter = 0;
 
-    @Directive({selector: '[otherChangeDir]'})
+    @Directive({
+      selector: '[otherChangeDir]',
+    })
     class OtherChangeDir {
-      @Input()
-      change !: boolean;
+      @Input() change!: boolean;
     }
 
     @Component({
       template:
-          '<button-toggle (change)="onChange()" otherChangeDir [change]="change"></button-toggle>'
+        '<button-toggle (change)="onChange()" otherChangeDir [change]="change()"></button-toggle>',
+      imports: [ButtonToggle, OtherChangeDir],
     })
     class App {
-      @ViewChild(ButtonToggle) buttonToggle !: ButtonToggle;
-      @ViewChild(OtherChangeDir) otherDir !: OtherChangeDir;
-      change = true;
+      @ViewChild(ButtonToggle) buttonToggle!: ButtonToggle;
+      @ViewChild(OtherChangeDir) otherDir!: OtherChangeDir;
+      change = signal(true);
 
-      onChange() { counter++; }
+      onChange() {
+        counter++;
+      }
     }
-    TestBed.configureTestingModule({declarations: [App, ButtonToggle, OtherChangeDir]});
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const {buttonToggle, otherDir} = fixture.componentInstance;
 
     expect(otherDir.change).toBe(true);
 
-    fixture.componentInstance.change = false;
+    fixture.componentInstance.change.set(false);
     fixture.detectChanges();
 
     expect(otherDir.change).toBe(false);
@@ -278,5 +325,4 @@ describe('outputs', () => {
     buttonToggle.change.next();
     expect(counter).toBe(1);
   });
-
 });

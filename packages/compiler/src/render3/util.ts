@@ -1,59 +1,121 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {StaticSymbol} from '../aot/static_symbol';
+import {escapeIdentifier} from '../output/abstract_emitter';
 import * as o from '../output/output_ast';
-import {OutputContext} from '../util';
+
+import {ParseError, ParseSourceSpan} from '../parse_util';
+
+import * as t from './r3_ast';
+import {Identifiers} from './r3_identifiers';
 
 /**
- * Convert an object map with `Expression` values into a `LiteralMapExpr`.
+ * Pattern to group a string into leading whitespace, non whitespace, and trailing whitespace.
+ * Useful for getting the variable name span when a span can contain leading and trailing space.
  */
-export function mapToMapExpression(map: {[key: string]: o.Expression | undefined}):
-    o.LiteralMapExpr {
-  const result = Object.keys(map).map(
-      key => ({
-        key,
-        // The assertion here is because really TypeScript doesn't allow us to express that if the
-        // key is present, it will have a value, but this is true in reality.
-        value: map[key] !,
-        quoted: false,
-      }));
-  return o.literalMap(result);
-}
+const CHARACTERS_IN_SURROUNDING_WHITESPACE_PATTERN = /(\s*)(\S+)(\s*)/;
+
+/** Regex that includes unsafe characters in an object literal property name. */
+const UNSAFE_OBJECT_KEY_NAME_REGEXP = /[-.]/;
+
+/** Pattern used to validate a JavaScript identifier. */
+export const IDENTIFIER_PATTERN = /^[$A-Z_][0-9A-Z_$]*$/i;
+
+/** Pattern used to identify a `let` parameter. */
+export const LET_PATTERN = /^let\s+([\S\s]*)/;
 
 /**
- * Convert metadata into an `Expression` in the given `OutputContext`.
+ * Parses the `let` parameter of a `@for` or `@error` block.
  *
- * This operation will handle arrays, references to symbols, or literal `null` or `undefined`.
+ * @param sourceSpan The source span of the entire `let` parameter.
+ * @param expression The expression string of the `let` parameter, e.g., `"foo = $implicit, bar = $index"`.
+ * @param span The source span of the expression string.
+ * @param context The variable context to append parsed variables to.
+ * @param errors The array of parsing errors to append to.
+ * @param messagePrefix The prefix to use in error messages (e.g. '@for loop').
+ * @param defaultImplicitVariableName An optional default variable name to use if no value is provided.
  */
-export function convertMetaToOutput(meta: any, ctx: OutputContext): o.Expression {
-  if (Array.isArray(meta)) {
-    return o.literalArr(meta.map(entry => convertMetaToOutput(entry, ctx)));
-  }
-  if (meta instanceof StaticSymbol) {
-    return ctx.importExpr(meta);
-  }
-  if (meta == null) {
-    return o.literal(meta);
-  }
+export function parseLetParameters(
+  sourceSpan: ParseSourceSpan,
+  expression: string,
+  span: ParseSourceSpan,
+  context: t.Variable[],
+  errors: ParseError[],
+  validateLet: (name: string, variableName: string, sourceSpan: ParseSourceSpan) => void,
+  messagePrefix: string,
+  defaultImplicitVariableName?: string,
+): void {
+  const parts = expression.split(',');
+  let startSpan = span.start;
+  for (const part of parts) {
+    const expressionParts = part.split('=');
+    const name = expressionParts[0].trim();
+    let variableName =
+      expressionParts.length === 2
+        ? expressionParts[1].trim()
+        : (defaultImplicitVariableName ?? '');
 
-  throw new Error(`Internal error: Unsupported or unknown metadata: ${meta}`);
+    if (name.length === 0 || variableName.length === 0) {
+      errors.push(
+        new ParseError(
+          sourceSpan,
+          `Invalid ${messagePrefix} "let" parameter. Parameter should match the pattern "<name> = <variable name>"`,
+        ),
+      );
+    } else if (!IDENTIFIER_PATTERN.test(name)) {
+      errors.push(
+        new ParseError(sourceSpan, `"let" parameter must be a valid JavaScript identifier`),
+      );
+    } else {
+      validateLet(name, variableName, sourceSpan);
+
+      const [, keyLeadingWhitespace, keyName] =
+        expressionParts[0].match(CHARACTERS_IN_SURROUNDING_WHITESPACE_PATTERN) ?? [];
+      const keySpan =
+        keyLeadingWhitespace !== undefined
+          ? new ParseSourceSpan(
+              /* strip leading spaces */
+              startSpan.moveBy(keyLeadingWhitespace.length),
+              /* advance to end of the variable name */
+              startSpan.moveBy(keyLeadingWhitespace.length + keyName.length),
+            )
+          : span;
+
+      let valueSpan: ParseSourceSpan | undefined = undefined;
+      if (expressionParts.length === 2) {
+        const [, valueLeadingWhitespace, implicit] =
+          expressionParts[1].match(CHARACTERS_IN_SURROUNDING_WHITESPACE_PATTERN) ?? [];
+        valueSpan =
+          valueLeadingWhitespace !== undefined
+            ? new ParseSourceSpan(
+                startSpan.moveBy(expressionParts[0].length + 1 + valueLeadingWhitespace.length),
+                startSpan.moveBy(
+                  expressionParts[0].length + 1 + valueLeadingWhitespace.length + implicit.length,
+                ),
+              )
+            : undefined;
+      }
+      const variableSpan = new ParseSourceSpan(keySpan.start, valueSpan?.end ?? keySpan.end);
+      context.push(new t.Variable(name, variableName, variableSpan, keySpan, valueSpan));
+    }
+    startSpan = startSpan.moveBy(part.length + 1 /* add 1 to move past the comma */);
+  }
 }
 
 export function typeWithParameters(type: o.Expression, numParams: number): o.ExpressionType {
-  let params: o.Type[]|null = null;
-  if (numParams > 0) {
-    params = [];
-    for (let i = 0; i < numParams; i++) {
-      params.push(o.DYNAMIC_TYPE);
-    }
+  if (numParams === 0) {
+    return o.expressionType(type);
   }
-  return o.expressionType(type, null, params);
+  const params: o.Type[] = [];
+  for (let i = 0; i < numParams; i++) {
+    params.push(o.DYNAMIC_TYPE);
+  }
+  return o.expressionType(type, undefined, params);
 }
 
 export interface R3Reference {
@@ -61,45 +123,146 @@ export interface R3Reference {
   type: o.Expression;
 }
 
-const ANIMATE_SYMBOL_PREFIX = '@';
-export function prepareSyntheticPropertyName(name: string) {
-  return `${ANIMATE_SYMBOL_PREFIX}${name}`;
+/**
+ * Result of compilation of a render3 code unit, e.g. component, directive, pipe, etc.
+ */
+export interface R3CompiledExpression {
+  expression: o.Expression;
+  type: o.Type;
+  statements: o.Statement[];
 }
 
-export function prepareSyntheticListenerName(name: string, phase: string) {
-  return `${ANIMATE_SYMBOL_PREFIX}${name}.${phase}`;
-}
-
-export function isSyntheticPropertyOrListener(name: string) {
-  return name.charAt(0) == ANIMATE_SYMBOL_PREFIX;
-}
-
-export function getSyntheticPropertyName(name: string) {
-  // this will strip out listener phase values...
-  // @foo.start => @foo
-  const i = name.indexOf('.');
-  name = i > 0 ? name.substring(0, i) : name;
-  if (name.charAt(0) !== ANIMATE_SYMBOL_PREFIX) {
-    name = ANIMATE_SYMBOL_PREFIX + name;
-  }
-  return name;
-}
-
-export function prepareSyntheticListenerFunctionName(name: string, phase: string) {
-  return `animation_${name}_${phase}`;
+export function getSafePropertyAccessString(accessor: string, name: string): string {
+  const escapedName = escapeIdentifier(name, false);
+  return escapedName !== name ? `${accessor}[${escapedName}]` : `${accessor}.${name}`;
 }
 
 export function jitOnlyGuardedExpression(expr: o.Expression): o.Expression {
-  const ngJitMode = new o.ExternalExpr({name: 'ngJitMode', moduleName: null});
-  const jitFlagNotDefined = new o.BinaryOperatorExpr(
-      o.BinaryOperator.Identical, new o.TypeofExpr(ngJitMode), o.literal('undefined'));
-  const jitFlagUndefinedOrTrue = new o.BinaryOperatorExpr(
-      o.BinaryOperator.Or, jitFlagNotDefined, ngJitMode, /* type */ undefined,
-      /* sourceSpan */ undefined, true);
-  return new o.BinaryOperatorExpr(o.BinaryOperator.And, jitFlagUndefinedOrTrue, expr);
+  return guardedExpression('ngJitMode', expr);
+}
+
+export function devOnlyGuardedExpression(expr: o.Expression): o.Expression {
+  return guardedExpression('ngDevMode', expr);
+}
+
+function guardedExpression(guard: string, expr: o.Expression): o.Expression {
+  const guardExpr = new o.ExternalExpr({name: guard, moduleName: null});
+  const guardNotDefined = new o.BinaryOperatorExpr(
+    o.BinaryOperator.Identical,
+    new o.TypeofExpr(guardExpr),
+    o.literal('undefined'),
+  );
+  const guardUndefinedOrTrue = new o.BinaryOperatorExpr(
+    o.BinaryOperator.Or,
+    guardNotDefined,
+    guardExpr,
+    /* type */ undefined,
+    /* sourceSpan */ undefined,
+  );
+  return new o.BinaryOperatorExpr(o.BinaryOperator.And, guardUndefinedOrTrue, expr);
 }
 
 export function wrapReference(value: any): R3Reference {
   const wrapped = new o.WrappedNodeExpr(value);
   return {value: wrapped, type: wrapped};
+}
+
+export function refsToArray(refs: R3Reference[], shouldForwardDeclare: boolean): o.Expression {
+  const values = o.literalArr(refs.map((ref) => ref.value));
+  return shouldForwardDeclare ? o.arrowFn([], values, o.DYNAMIC_TYPE) : values;
+}
+
+export function tsIgnoreComment(): o.LeadingComment {
+  return o.leadingComment('@ts-ignore', true, true);
+}
+
+export function isUnsafeObjectKey(key: string): boolean {
+  return UNSAFE_OBJECT_KEY_NAME_REGEXP.test(key);
+}
+
+/**
+ * Describes an expression that may have been wrapped in a `forwardRef()` guard.
+ *
+ * This is used when describing expressions that can refer to types that may eagerly reference types
+ * that have not yet been defined.
+ */
+export interface MaybeForwardRefExpression<T extends o.Expression = o.Expression> {
+  /**
+   * The unwrapped expression.
+   */
+  expression: T;
+  /**
+   * Specified whether the `expression` contains a reference to something that has not yet been
+   * defined, and whether the expression is still wrapped in a `forwardRef()` call.
+   *
+   * If this value is `ForwardRefHandling.None` then the `expression` is safe to use as-is.
+   *
+   * Otherwise the `expression` was wrapped in a call to `forwardRef()` and must not be eagerly
+   * evaluated. Instead it must be wrapped in a function closure that will be evaluated lazily to
+   * allow the definition of the expression to be evaluated first.
+   *
+   * In full AOT compilation it can be safe to unwrap the `forwardRef()` call up front if the
+   * expression will actually be evaluated lazily inside a function call after the value of
+   * `expression` has been defined.
+   *
+   * But in other cases, such as partial AOT compilation or JIT compilation the expression will be
+   * evaluated eagerly in top level code so will need to continue to be wrapped in a `forwardRef()`
+   * call.
+   *
+   */
+  forwardRef: ForwardRefHandling;
+}
+
+export function createMayBeForwardRefExpression<T extends o.Expression>(
+  expression: T,
+  forwardRef: ForwardRefHandling,
+): MaybeForwardRefExpression<T> {
+  return {expression, forwardRef};
+}
+
+/**
+ * Convert a `MaybeForwardRefExpression` to an `Expression`, possibly wrapping its expression in a
+ * `forwardRef()` call.
+ *
+ * If `MaybeForwardRefExpression.forwardRef` is `ForwardRefHandling.Unwrapped` then the expression
+ * was originally wrapped in a `forwardRef()` call to prevent the value from being eagerly evaluated
+ * in the code.
+ *
+ * See `packages/compiler-cli/src/ngtsc/annotations/src/injectable.ts` and
+ * `packages/compiler/src/jit_compiler_facade.ts` for more information.
+ */
+export function convertFromMaybeForwardRefExpression({
+  expression,
+  forwardRef,
+}: MaybeForwardRefExpression): o.Expression {
+  switch (forwardRef) {
+    case ForwardRefHandling.None:
+    case ForwardRefHandling.Wrapped:
+      return expression;
+    case ForwardRefHandling.Unwrapped:
+      return generateForwardRef(expression);
+  }
+}
+
+/**
+ * Generate an expression that has the given `expr` wrapped in the following form:
+ *
+ * ```ts
+ * forwardRef(() => expr)
+ * ```
+ */
+export function generateForwardRef(expr: o.Expression): o.Expression {
+  return o.importExpr(Identifiers.forwardRef).callFn([o.arrowFn([], expr, o.DYNAMIC_TYPE)]);
+}
+
+/**
+ * Specifies how a forward ref has been handled in a MaybeForwardRefExpression
+ */
+export const enum ForwardRefHandling {
+  /** The expression was not wrapped in a `forwardRef()` call in the first place. */
+  None,
+  /** The expression is still wrapped in a `forwardRef()` call. */
+  Wrapped,
+  /** The expression was wrapped in a `forwardRef()` call but has since been unwrapped. */
+  Unwrapped,
 }

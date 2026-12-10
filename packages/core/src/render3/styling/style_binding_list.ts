@@ -1,19 +1,29 @@
 /**
-* @license
-* Copyright Google Inc. All Rights Reserved.
-*
-* Use of this source code is governed by an MIT-style license that can be
-* found in the LICENSE file at https://angular.io/license
-*/
+ * @license
+ * Copyright Google LLC All Rights Reserved.
+ *
+ * Use of this source code is governed by an MIT-style license that can be
+ * found in the LICENSE file at https://angular.dev/license
+ */
 
 import {KeyValueArray, keyValueArrayIndexOf} from '../../util/array_utils';
-import {assertDataInRange, assertEqual, assertNotEqual} from '../../util/assert';
+import {assertEqual, assertIndexInRange, assertNotEqual} from '../../util/assert';
 import {assertFirstUpdatePass} from '../assert';
 import {TNode} from '../interfaces/node';
-import {TStylingKey, TStylingKeyPrimitive, TStylingRange, getTStylingRangeNext, getTStylingRangePrev, setTStylingRangeNext, setTStylingRangeNextDuplicate, setTStylingRangePrev, setTStylingRangePrevDuplicate, toTStylingRange} from '../interfaces/styling';
+import {
+  getTStylingRangeNext,
+  getTStylingRangePrev,
+  setTStylingRangeNext,
+  setTStylingRangeNextDuplicate,
+  setTStylingRangePrev,
+  setTStylingRangePrevDuplicate,
+  toTStylingRange,
+  TStylingKey,
+  TStylingKeyPrimitive,
+  TStylingRange,
+} from '../interfaces/styling';
 import {TData} from '../interfaces/view';
 import {getTView} from '../state';
-
 
 /**
  * NOTE: The word `styling` is used interchangeably as style or class styling.
@@ -24,7 +34,7 @@ import {getTView} from '../state';
  * instructions can be traversed in priority order when computing the styles.
  *
  * Assume we are dealing with the following code:
- * ```
+ * ```angular-ts
  * @Component({
  *   template: `
  *     <my-cmp [style]=" {color: '#001'} "
@@ -95,7 +105,7 @@ import {getTView} from '../state';
  *
  * NOTE: the comment binding location is for illustrative purposes only.
  *
- * ```
+ * ```ts
  * // Template: (ExampleComponent)
  *     ɵɵstyleMap({color: '#001'});   // Binding index: 10
  *     ɵɵstyleProp('color', '#002');  // Binding index: 12
@@ -112,7 +122,7 @@ import {getTView} from '../state';
  *
  * The correct priority order of concatenation is:
  *
- * ```
+ * ```ts
  * // MyComponent
  *     ɵɵstyleMap({color: '#003'});   // Binding index: 20
  *     ɵɵstyleProp('color', '#004');  // Binding index: 22
@@ -191,8 +201,13 @@ let __unused_const_as_closure_does_not_like_standalone_comment_blocks__: undefin
  *                       `tNode.classBindings` should be used (or `tNode.styleBindings` otherwise.)
  */
 export function insertTStylingBinding(
-    tData: TData, tNode: TNode, tStylingKeyWithStatic: TStylingKey, index: number,
-    isHostBinding: boolean, isClassBinding: boolean): void {
+  tData: TData,
+  tNode: TNode,
+  tStylingKeyWithStatic: TStylingKey,
+  index: number,
+  isHostBinding: boolean,
+  isClassBinding: boolean,
+): void {
   ngDevMode && assertFirstUpdatePass(getTView());
   let tBindings = isClassBinding ? tNode.classBindings : tNode.styleBindings;
   let tmplHead = getTStylingRangePrev(tBindings);
@@ -204,10 +219,12 @@ export function insertTStylingBinding(
   if (Array.isArray(tStylingKeyWithStatic)) {
     // We are case when the `TStylingKey` contains static fields as well.
     const staticKeyValueArray = tStylingKeyWithStatic as KeyValueArray<any>;
-    tStylingKey = staticKeyValueArray[1];  // unwrap.
+    tStylingKey = staticKeyValueArray[1]; // unwrap.
     // We need to check if our key is present in the static so that we can mark it as duplicate.
-    if (tStylingKey === null ||
-        keyValueArrayIndexOf(staticKeyValueArray, tStylingKey as string) > 0) {
+    if (
+      tStylingKey === null ||
+      keyValueArrayIndexOf(staticKeyValueArray, tStylingKey as string) > 0
+    ) {
       // tStylingKey is present in the statics, need to mark it as duplicate.
       isKeyDuplicateOfStatic = true;
     }
@@ -229,8 +246,10 @@ export function insertTStylingBinding(
       // binding to point to this one
       if (previousNode !== 0) {
         // We need to update the template-tail value to point to us.
-        tData[previousNode + 1] =
-            setTStylingRangeNext(tData[previousNode + 1] as TStylingRange, index);
+        tData[previousNode + 1] = setTStylingRangeNext(
+          tData[previousNode + 1] as TStylingRange,
+          index,
+        );
       }
       // The "previous" of the template binding head should point to this host binding
       tData[tmplHead + 1] = setTStylingRangePrev(tData[tmplHead + 1] as TStylingRange, index);
@@ -249,9 +268,12 @@ export function insertTStylingBinding(
     // We are inserting in template section.
     // We need to set this binding's "previous" to the current template tail
     tData[index + 1] = toTStylingRange(tmplTail, 0);
-    ngDevMode && assertEqual(
-                     tmplHead !== 0 && tmplTail === 0, false,
-                     'Adding template bindings after hostBindings is not allowed.');
+    ngDevMode &&
+      assertEqual(
+        tmplHead !== 0 && tmplTail === 0,
+        false,
+        'Adding template bindings after hostBindings is not allowed.',
+      );
     if (tmplHead === 0) {
       tmplHead = index;
     } else {
@@ -266,8 +288,8 @@ export function insertTStylingBinding(
   if (isKeyDuplicateOfStatic) {
     tData[index + 1] = setTStylingRangePrevDuplicate(tData[index + 1] as TStylingRange);
   }
-  markDuplicates(tData, tStylingKey, index, true, isClassBinding);
-  markDuplicates(tData, tStylingKey, index, false, isClassBinding);
+  markDuplicates(tData, tStylingKey, index, true);
+  markDuplicates(tData, tStylingKey, index, false);
   markDuplicateOfResidualStyling(tNode, tStylingKey, tData, index, isClassBinding);
 
   tBindings = toTStylingRange(tmplHead, tmplTail);
@@ -289,15 +311,22 @@ export function insertTStylingBinding(
  *                       `tNode.classBindings` should be used (or `tNode.styleBindings` otherwise.)
  */
 function markDuplicateOfResidualStyling(
-    tNode: TNode, tStylingKey: TStylingKey, tData: TData, index: number, isClassBinding: boolean) {
+  tNode: TNode,
+  tStylingKey: TStylingKey,
+  tData: TData,
+  index: number,
+  isClassBinding: boolean,
+) {
   const residual = isClassBinding ? tNode.residualClasses : tNode.residualStyles;
-  if (residual != null /* or undefined */ && typeof tStylingKey == 'string' &&
-      keyValueArrayIndexOf(residual, tStylingKey) >= 0) {
+  if (
+    residual != null /* or undefined */ &&
+    typeof tStylingKey == 'string' &&
+    keyValueArrayIndexOf(residual, tStylingKey) >= 0
+  ) {
     // We have duplicate in the residual so mark ourselves as duplicate.
     tData[index + 1] = setTStylingRangeNextDuplicate(tData[index + 1] as TStylingRange);
   }
 }
-
 
 /**
  * Marks `TStyleValue`s as duplicates if another style binding in the list has the same
@@ -356,12 +385,16 @@ function markDuplicateOfResidualStyling(
  *        - `false` for next (higher priority).
  */
 function markDuplicates(
-    tData: TData, tStylingKey: TStylingKeyPrimitive, index: number, isPrevDir: boolean,
-    isClassBinding: boolean) {
+  tData: TData,
+  tStylingKey: TStylingKeyPrimitive,
+  index: number,
+  isPrevDir: boolean,
+) {
   const tStylingAtIndex = tData[index + 1] as TStylingRange;
   const isMap = tStylingKey === null;
-  let cursor =
-      isPrevDir ? getTStylingRangePrev(tStylingAtIndex) : getTStylingRangeNext(tStylingAtIndex);
+  let cursor = isPrevDir
+    ? getTStylingRangePrev(tStylingAtIndex)
+    : getTStylingRangeNext(tStylingAtIndex);
   let foundDuplicate = false;
   // We keep iterating as long as we have a cursor
   // AND either:
@@ -369,28 +402,31 @@ function markDuplicates(
   // - we are a map in which case we have to continue searching even after we find what we were
   //   looking for since we are a wild card and everything needs to be flipped to duplicate.
   while (cursor !== 0 && (foundDuplicate === false || isMap)) {
-    ngDevMode && assertDataInRange(tData, cursor);
+    ngDevMode && assertIndexInRange(tData, cursor);
     const tStylingValueAtCursor = tData[cursor] as TStylingKey;
     const tStyleRangeAtCursor = tData[cursor + 1] as TStylingRange;
     if (isStylingMatch(tStylingValueAtCursor, tStylingKey)) {
       foundDuplicate = true;
-      tData[cursor + 1] = isPrevDir ? setTStylingRangeNextDuplicate(tStyleRangeAtCursor) :
-                                      setTStylingRangePrevDuplicate(tStyleRangeAtCursor);
+      tData[cursor + 1] = isPrevDir
+        ? setTStylingRangeNextDuplicate(tStyleRangeAtCursor)
+        : setTStylingRangePrevDuplicate(tStyleRangeAtCursor);
     }
-    cursor = isPrevDir ? getTStylingRangePrev(tStyleRangeAtCursor) :
-                         getTStylingRangeNext(tStyleRangeAtCursor);
+    cursor = isPrevDir
+      ? getTStylingRangePrev(tStyleRangeAtCursor)
+      : getTStylingRangeNext(tStyleRangeAtCursor);
   }
   if (foundDuplicate) {
     // if we found a duplicate, than mark ourselves.
-    tData[index + 1] = isPrevDir ? setTStylingRangePrevDuplicate(tStylingAtIndex) :
-                                   setTStylingRangeNextDuplicate(tStylingAtIndex);
+    tData[index + 1] = isPrevDir
+      ? setTStylingRangePrevDuplicate(tStylingAtIndex)
+      : setTStylingRangeNextDuplicate(tStylingAtIndex);
   }
 }
 
 /**
  * Determines if two `TStylingKey`s are a match.
  *
- * When computing weather a binding contains a duplicate, we need to compare if the instruction
+ * When computing whether a binding contains a duplicate, we need to compare if the instruction
  * `TStylingKey` has a match.
  *
  * Here are examples of `TStylingKey`s which match given `tStylingKeyCursor` is:
@@ -407,21 +443,23 @@ function markDuplicates(
  */
 function isStylingMatch(tStylingKeyCursor: TStylingKey, tStylingKey: TStylingKeyPrimitive) {
   ngDevMode &&
-      assertNotEqual(
-          Array.isArray(tStylingKey), true, 'Expected that \'tStylingKey\' has been unwrapped');
-  if (tStylingKeyCursor === null ||  // If the cursor is `null` it means that we have map at that
-                                     // location so we must assume that we have a match.
-      tStylingKey == null ||  // If `tStylingKey` is `null` then it is a map therefor assume that it
-                              // contains a match.
-      (Array.isArray(tStylingKeyCursor) ? tStylingKeyCursor[1] : tStylingKeyCursor) ===
-          tStylingKey  // If the keys match explicitly than we are a match.
-      ) {
+    assertNotEqual(
+      Array.isArray(tStylingKey),
+      true,
+      "Expected that 'tStylingKey' has been unwrapped",
+    );
+  if (
+    tStylingKeyCursor === null || // If the cursor is `null` it means that we have map at that
+    // location so we must assume that we have a match.
+    tStylingKey == null || // If `tStylingKey` is `null` then it is a map therefor assume that it
+    // contains a match.
+    (Array.isArray(tStylingKeyCursor) ? tStylingKeyCursor[1] : tStylingKeyCursor) === tStylingKey // If the keys match explicitly than we are a match.
+  ) {
     return true;
   } else if (Array.isArray(tStylingKeyCursor) && typeof tStylingKey === 'string') {
     // if we did not find a match, but `tStylingKeyCursor` is `KeyValueArray` that means cursor has
     // statics and we need to check those as well.
-    return keyValueArrayIndexOf(tStylingKeyCursor, tStylingKey) >=
-        0;  // see if we are matching the key
+    return keyValueArrayIndexOf(tStylingKeyCursor, tStylingKey) >= 0; // see if we are matching the key
   }
   return false;
 }

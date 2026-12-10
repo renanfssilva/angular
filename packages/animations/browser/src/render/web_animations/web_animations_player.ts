@@ -1,16 +1,14 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
-import {AnimationPlayer} from '@angular/animations';
+import {AnimationPlayer, ɵStyleDataMap} from '../../../../src/animations';
 
 import {computeStyle} from '../../util';
 import {SpecialCasedStyles} from '../special_cased_styles';
-
-import {DOMAnimation} from './dom_animation';
 
 export class WebAnimationsPlayer implements AnimationPlayer {
   private _onDoneFns: Function[] = [];
@@ -22,20 +20,26 @@ export class WebAnimationsPlayer implements AnimationPlayer {
   private _finished = false;
   private _started = false;
   private _destroyed = false;
-  // TODO(issue/24571): remove '!'.
-  private _finalKeyframe !: {[key: string]: string | number};
+  private _finalKeyframe?: ɵStyleDataMap;
 
-  // TODO(issue/24571): remove '!'.
-  public readonly domPlayer !: DOMAnimation;
+  // the following original fns are persistent copies of the _onStartFns and _onDoneFns
+  // and are used to reset the fns to their original values upon reset()
+  // (since the _onStartFns and _onDoneFns get deleted after they are called)
+  private _originalOnDoneFns: Function[] = [];
+  private _originalOnStartFns: Function[] = [];
+
+  public domPlayer: Animation | null = null;
   public time = 0;
 
-  public parentPlayer: AnimationPlayer|null = null;
-  public currentSnapshot: {[styleName: string]: string | number} = {};
+  public parentPlayer: AnimationPlayer | null = null;
+  public currentSnapshot: ɵStyleDataMap = new Map();
 
   constructor(
-      public element: any, public keyframes: {[key: string]: string | number}[],
-      public options: {[key: string]: string | number},
-      private _specialStyles?: SpecialCasedStyles|null) {
+    public element: any,
+    public keyframes: Array<ɵStyleDataMap>,
+    public options: {[key: string]: string | number},
+    private _specialStyles?: SpecialCasedStyles | null,
+  ) {
     this._duration = <number>options['duration'];
     this._delay = <number>options['delay'] || 0;
     this.time = this._duration + this._delay;
@@ -44,25 +48,41 @@ export class WebAnimationsPlayer implements AnimationPlayer {
   private _onFinish() {
     if (!this._finished) {
       this._finished = true;
-      this._onDoneFns.forEach(fn => fn());
+      this._onDoneFns.forEach((fn) => fn());
       this._onDoneFns = [];
     }
   }
 
   init(): void {
-    this._buildPlayer();
+    if (!this._buildPlayer()) {
+      return;
+    }
     this._preparePlayerBeforeStart();
   }
 
-  private _buildPlayer(): void {
-    if (this._initialized) return;
+  private _buildPlayer(): Animation | null {
+    if (this._initialized) return this.domPlayer;
     this._initialized = true;
 
     const keyframes = this.keyframes;
-    (this as{domPlayer: DOMAnimation}).domPlayer =
-        this._triggerWebAnimation(this.element, keyframes, this.options);
-    this._finalKeyframe = keyframes.length ? keyframes[keyframes.length - 1] : {};
-    this.domPlayer.addEventListener('finish', () => this._onFinish());
+
+    const animation = this._triggerWebAnimation(this.element, keyframes, this.options);
+    if (!animation) {
+      this._onFinish();
+      return null;
+    }
+
+    this.domPlayer = animation;
+    this._finalKeyframe = keyframes.length ? keyframes[keyframes.length - 1] : new Map();
+    const onFinish = () => this._onFinish();
+    animation.addEventListener('finish', onFinish);
+    this.onDestroy(() => {
+      // We must remove the `finish` event listener once an animation has completed all its
+      // iterations. This action is necessary to prevent a memory leak since the listener captures
+      // `this`, creating a closure that prevents `this` from being garbage collected.
+      animation.removeEventListener('finish', onFinish);
+    });
+    return animation;
   }
 
   private _preparePlayerBeforeStart() {
@@ -70,43 +90,73 @@ export class WebAnimationsPlayer implements AnimationPlayer {
     if (this._delay) {
       this._resetDomPlayerState();
     } else {
-      this.domPlayer.pause();
+      this.domPlayer?.pause();
     }
   }
 
-  /** @internal */
-  _triggerWebAnimation(element: any, keyframes: any[], options: any): DOMAnimation {
-    // jscompiler doesn't seem to know animate is a native property because it's not fully
-    // supported yet across common browsers (we polyfill it for Edge/Safari) [CL #143630929]
-    return element['animate'](keyframes, options) as DOMAnimation;
+  private _convertKeyframesToObject(keyframes: Array<ɵStyleDataMap>): any[] {
+    const kfs: any[] = [];
+    keyframes.forEach((frame) => {
+      kfs.push(Object.fromEntries(frame));
+    });
+    return kfs;
   }
 
-  onStart(fn: () => void): void { this._onStartFns.push(fn); }
+  /** @internal */
+  _triggerWebAnimation(
+    element: HTMLElement,
+    keyframes: Array<ɵStyleDataMap>,
+    options: any,
+  ): Animation | null {
+    const keyframesObject = this._convertKeyframesToObject(keyframes);
 
-  onDone(fn: () => void): void { this._onDoneFns.push(fn); }
+    // Account for `Element.animate` throwing an exception (Firefox) or returning null (Chromium) in certain
+    // conditions. See https://github.com/angular/angular/issues/64486
+    try {
+      return element.animate(keyframesObject, options);
+    } catch {
+      return null;
+    }
+  }
 
-  onDestroy(fn: () => void): void { this._onDestroyFns.push(fn); }
+  onStart(fn: () => void): void {
+    this._originalOnStartFns.push(fn);
+    this._onStartFns.push(fn);
+  }
+
+  onDone(fn: () => void): void {
+    this._originalOnDoneFns.push(fn);
+    this._onDoneFns.push(fn);
+  }
+
+  onDestroy(fn: () => void): void {
+    this._onDestroyFns.push(fn);
+  }
 
   play(): void {
-    this._buildPlayer();
+    const player = this._buildPlayer();
+    if (!player) {
+      return;
+    }
     if (!this.hasStarted()) {
-      this._onStartFns.forEach(fn => fn());
+      this._onStartFns.forEach((fn) => fn());
       this._onStartFns = [];
       this._started = true;
       if (this._specialStyles) {
         this._specialStyles.start();
       }
     }
-    this.domPlayer.play();
+    player.play();
   }
 
   pause(): void {
     this.init();
-    this.domPlayer.pause();
+    this.domPlayer?.pause();
   }
 
   finish(): void {
     this.init();
+    if (!this.domPlayer) return;
     if (this._specialStyles) {
       this._specialStyles.finish();
     }
@@ -119,12 +169,12 @@ export class WebAnimationsPlayer implements AnimationPlayer {
     this._destroyed = false;
     this._finished = false;
     this._started = false;
+    this._onStartFns = this._originalOnStartFns;
+    this._onDoneFns = this._originalOnDoneFns;
   }
 
   private _resetDomPlayerState() {
-    if (this.domPlayer) {
-      this.domPlayer.cancel();
-    }
+    this.domPlayer?.cancel();
   }
 
   restart(): void {
@@ -132,7 +182,9 @@ export class WebAnimationsPlayer implements AnimationPlayer {
     this.play();
   }
 
-  hasStarted(): boolean { return this._started; }
+  hasStarted(): boolean {
+    return this._started;
+  }
 
   destroy(): void {
     if (!this._destroyed) {
@@ -142,34 +194,53 @@ export class WebAnimationsPlayer implements AnimationPlayer {
       if (this._specialStyles) {
         this._specialStyles.destroy();
       }
-      this._onDestroyFns.forEach(fn => fn());
+      this._onDestroyFns.forEach((fn) => fn());
       this._onDestroyFns = [];
     }
   }
 
-  setPosition(p: number): void { this.domPlayer.currentTime = p * this.time; }
+  setPosition(p: number): void {
+    if (!this.domPlayer) {
+      this.init();
+    }
+    if (this.domPlayer) {
+      this.domPlayer.currentTime = p * this.time;
+    }
+  }
 
-  getPosition(): number { return this.domPlayer.currentTime / this.time; }
+  getPosition(): number {
+    if (!this.domPlayer) {
+      return this._initialized ? 1 : 0;
+    }
+    // tsc is complaining with TS2362 without the conversion to number
+    return +(this.domPlayer.currentTime ?? 0) / this.time;
+  }
 
-  get totalTime(): number { return this._delay + this._duration; }
+  get totalTime(): number {
+    return this._delay + this._duration;
+  }
 
   beforeDestroy() {
-    const styles: {[key: string]: string | number} = {};
+    const styles: ɵStyleDataMap = new Map();
     if (this.hasStarted()) {
-      Object.keys(this._finalKeyframe).forEach(prop => {
-        if (prop != 'offset') {
-          styles[prop] =
-              this._finished ? this._finalKeyframe[prop] : computeStyle(this.element, prop);
+      // note: this code is invoked only when the `play` function was called prior to this
+      // (thus `hasStarted` returns true), this implies that the code that initializes
+      // `_finalKeyframe` has also been executed and the non-null assertion can be safely used here
+      const finalKeyframe = this._finalKeyframe!;
+      finalKeyframe.forEach((val, prop) => {
+        if (prop !== 'offset') {
+          styles.set(prop, this._finished ? val : computeStyle(this.element, prop));
         }
       });
     }
+
     this.currentSnapshot = styles;
   }
 
   /** @internal */
   triggerCallback(phaseName: string): void {
-    const methods = phaseName == 'start' ? this._onStartFns : this._onDoneFns;
-    methods.forEach(fn => fn());
+    const methods = phaseName === 'start' ? this._onStartFns : this._onDoneFns;
+    methods.forEach((fn) => fn());
     methods.length = 0;
   }
 }

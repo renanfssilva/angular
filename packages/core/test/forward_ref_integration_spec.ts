@@ -1,15 +1,24 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {CommonModule} from '@angular/common';
-import {Component, ContentChildren, Directive, Inject, NO_ERRORS_SCHEMA, NgModule, QueryList, asNativeElements, forwardRef} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
-import {expect} from '@angular/platform-browser/testing/src/matchers';
+import {NgForOf} from '@angular/common';
+import {expect} from '@angular/private/testing/matchers';
+import {
+  asNativeElements,
+  Component,
+  ContentChildren,
+  Directive,
+  forwardRef,
+  Inject,
+  NgModule,
+  QueryList,
+} from '../src/core';
+import {TestBed} from '../testing';
 
 class Frame {
   name: string = 'frame';
@@ -19,11 +28,13 @@ class ModuleFrame {
   name: string = 'moduleFram';
 }
 
-describe('forwardRef integration', function() {
-  beforeEach(() => { TestBed.configureTestingModule({imports: [Module], declarations: [App]}); });
+describe('forwardRef integration', function () {
+  beforeEach(() => {
+    TestBed.configureTestingModule({imports: [Module], declarations: [App]});
+  });
 
   it('should instantiate components which are declared using forwardRef', () => {
-    const a = TestBed.configureTestingModule({schemas: [NO_ERRORS_SCHEMA]}).createComponent(App);
+    const a = TestBed.createComponent(App);
     a.detectChanges();
     expect(asNativeElements(a.debugElement.children)).toHaveText('frame(lock)');
     expect(TestBed.inject(ModuleFrame)).toBeDefined();
@@ -31,35 +42,39 @@ describe('forwardRef integration', function() {
 });
 
 @NgModule({
-  imports: [CommonModule],
+  imports: [NgForOf],
   providers: [forwardRef(() => ModuleFrame)],
   declarations: [forwardRef(() => Door), forwardRef(() => Lock)],
-  exports: [forwardRef(() => Door), forwardRef(() => Lock)]
+  exports: [forwardRef(() => Door), forwardRef(() => Lock)],
 })
-class Module {
-}
+class Module {}
 
 @Component({
-  selector: 'app',
   viewProviders: [forwardRef(() => Frame)],
   template: `<door><lock></lock></door>`,
+  standalone: false,
 })
-class App {
-}
+class App {}
 
 @Component({
   selector: 'door',
-  template: `{{frame.name}}(<span *ngFor="let lock of locks">{{lock.name}}</span>)`,
+  template: `{{ frame.name }}(<span *ngFor="let lock of locks">{{ lock.name }}</span
+    >)`,
+  standalone: false,
 })
 class Door {
-  // TODO(issue/24571): remove '!'.
-  @ContentChildren(forwardRef(() => Lock)) locks !: QueryList<Lock>;
+  @ContentChildren(forwardRef(() => Lock)) locks!: QueryList<Lock>;
   frame: Frame;
 
-  constructor(@Inject(forwardRef(() => Frame)) frame: Frame) { this.frame = frame; }
+  constructor(@Inject(forwardRef(() => Frame)) frame: Frame) {
+    this.frame = frame;
+  }
 }
 
-@Directive({selector: 'lock'})
+@Directive({
+  selector: 'lock',
+  standalone: false,
+})
 class Lock {
   name: string = 'lock';
 }

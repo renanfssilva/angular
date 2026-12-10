@@ -1,9 +1,9 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
 import {basename, dirname, resolve} from '../../src/helpers';
@@ -16,34 +16,62 @@ export abstract class MockFileSystem implements FileSystem {
   private _fileTree: Folder = {};
   private _cwd: AbsoluteFsPath;
 
-
-  constructor(private _isCaseSensitive = false, cwd: AbsoluteFsPath = '/' as AbsoluteFsPath) {
+  constructor(
+    private _isCaseSensitive = false,
+    cwd: AbsoluteFsPath = '/' as AbsoluteFsPath,
+  ) {
     this._cwd = this.normalize(cwd);
   }
 
-  isCaseSensitive() { return this._isCaseSensitive; }
+  isCaseSensitive() {
+    return this._isCaseSensitive;
+  }
 
-  exists(path: AbsoluteFsPath): boolean { return this.findFromPath(path).entity !== null; }
+  exists(path: AbsoluteFsPath): boolean {
+    return this.findFromPath(path).entity !== null;
+  }
 
   readFile(path: AbsoluteFsPath): string {
     const {entity} = this.findFromPath(path);
     if (isFile(entity)) {
-      return entity;
+      if (entity instanceof Uint8Array) {
+        return new TextDecoder().decode(entity);
+      }
+      return entity.toString();
     } else {
       throw new MockFileSystemError('ENOENT', path, `File "${path}" does not exist.`);
     }
   }
 
-  writeFile(path: AbsoluteFsPath, data: string, exclusive: boolean = false): void {
+  readFileBuffer(path: AbsoluteFsPath): Uint8Array {
+    const {entity} = this.findFromPath(path);
+    if (isFile(entity)) {
+      if (entity instanceof Uint8Array) {
+        return entity;
+      }
+      const encoder = new TextEncoder();
+      return encoder.encode(entity);
+    } else {
+      throw new MockFileSystemError('ENOENT', path, `File "${path}" does not exist.`);
+    }
+  }
+
+  writeFile(path: AbsoluteFsPath, data: string | Uint8Array, exclusive: boolean = false): void {
     const [folderPath, basename] = this.splitIntoFolderAndFile(path);
     const {entity} = this.findFromPath(folderPath);
     if (entity === null || !isFolder(entity)) {
       throw new MockFileSystemError(
-          'ENOENT', path, `Unable to write file "${path}". The containing folder does not exist.`);
+        'ENOENT',
+        path,
+        `Unable to write file "${path}". The containing folder does not exist.`,
+      );
     }
     if (exclusive && entity[basename] !== undefined) {
       throw new MockFileSystemError(
-          'EEXIST', path, `Unable to exclusively write file "${path}". The file already exists.`);
+        'EEXIST',
+        path,
+        `Unable to exclusively write file "${path}". The file already exists.`,
+      );
     }
     entity[basename] = data;
   }
@@ -53,11 +81,17 @@ export abstract class MockFileSystem implements FileSystem {
     const {entity} = this.findFromPath(folderPath);
     if (entity === null || !isFolder(entity)) {
       throw new MockFileSystemError(
-          'ENOENT', path, `Unable to remove file "${path}". The containing folder does not exist.`);
+        'ENOENT',
+        path,
+        `Unable to remove file "${path}". The containing folder does not exist.`,
+      );
     }
     if (isFolder(entity[basename])) {
       throw new MockFileSystemError(
-          'EISDIR', path, `Unable to remove file "${path}". The path to remove is a folder.`);
+        'EISDIR',
+        path,
+        `Unable to remove file "${path}". The path to remove is a folder.`,
+      );
     }
     delete entity[basename];
   }
@@ -67,8 +101,10 @@ export abstract class MockFileSystem implements FileSystem {
     const {entity} = this.findFromPath(folderPath);
     if (entity === null || !isFolder(entity)) {
       throw new MockFileSystemError(
-          'ENOENT', path,
-          `Unable to create symlink at "${path}". The containing folder does not exist.`);
+        'ENOENT',
+        path,
+        `Unable to create symlink at "${path}". The containing folder does not exist.`,
+      );
     }
     entity[basename] = new SymLink(target);
   }
@@ -77,11 +113,17 @@ export abstract class MockFileSystem implements FileSystem {
     const {entity} = this.findFromPath(path);
     if (entity === null) {
       throw new MockFileSystemError(
-          'ENOENT', path, `Unable to read directory "${path}". It does not exist.`);
+        'ENOENT',
+        path,
+        `Unable to read directory "${path}". It does not exist.`,
+      );
     }
     if (isFile(entity)) {
       throw new MockFileSystemError(
-          'ENOTDIR', path, `Unable to read directory "${path}". It is a file.`);
+        'ENOTDIR',
+        path,
+        `Unable to read directory "${path}". It is a file.`,
+      );
     }
     return Object.keys(entity) as PathSegment[];
   }
@@ -114,12 +156,17 @@ export abstract class MockFileSystem implements FileSystem {
     delete folder[name];
   }
 
-  ensureDir(path: AbsoluteFsPath): void {
-    const segments = this.splitPath(path);
-    let current: Folder = this._fileTree;
+  ensureDir(path: AbsoluteFsPath): Folder {
+    const segments = this.splitPath(path).map((segment) => this.getCanonicalPath(segment));
 
     // Convert the root folder to a canonical empty string `''` (on Windows it would be `'C:'`).
     segments[0] = '';
+    if (segments.length > 1 && segments[segments.length - 1] === '') {
+      // Remove a trailing slash (unless the path was only `/`)
+      segments.pop();
+    }
+
+    let current: Folder = this._fileTree;
     for (const segment of segments) {
       if (isFile(current[segment])) {
         throw new Error(`Folder already exists as a file.`);
@@ -129,6 +176,7 @@ export abstract class MockFileSystem implements FileSystem {
       }
       current = current[segment] as Folder;
     }
+    return current;
   }
 
   removeDeep(path: AbsoluteFsPath): void {
@@ -136,15 +184,19 @@ export abstract class MockFileSystem implements FileSystem {
     const {entity} = this.findFromPath(folderPath);
     if (entity === null || !isFolder(entity)) {
       throw new MockFileSystemError(
-          'ENOENT', path,
-          `Unable to remove folder "${path}". The containing folder does not exist.`);
+        'ENOENT',
+        path,
+        `Unable to remove folder "${path}". The containing folder does not exist.`,
+      );
     }
     delete entity[basename];
   }
 
-  isRoot(path: AbsoluteFsPath): boolean { return this.dirname(path) === path; }
+  isRoot(path: AbsoluteFsPath): boolean {
+    return this.dirname(path) === path;
+  }
 
-  extname(path: AbsoluteFsPath|PathSegment): string {
+  extname(path: AbsoluteFsPath | PathSegment): string {
     const match = /.+(\.[^.]*)$/.exec(path);
     return match !== null ? match[1] : '';
   }
@@ -153,15 +205,22 @@ export abstract class MockFileSystem implements FileSystem {
     const result = this.findFromPath(filePath, {followSymLinks: true});
     if (result.entity === null) {
       throw new MockFileSystemError(
-          'ENOENT', filePath, `Unable to find the real path of "${filePath}". It does not exist.`);
+        'ENOENT',
+        filePath,
+        `Unable to find the real path of "${filePath}". It does not exist.`,
+      );
     } else {
       return result.path;
     }
   }
 
-  pwd(): AbsoluteFsPath { return this._cwd; }
+  pwd(): AbsoluteFsPath {
+    return this._cwd;
+  }
 
-  chdir(path: AbsoluteFsPath): void { this._cwd = this.normalize(path); }
+  chdir(path: AbsoluteFsPath): void {
+    this._cwd = this.normalize(path);
+  }
 
   getDefaultLibLocation(): AbsoluteFsPath {
     // Mimic the node module resolution algorithm and start in the current directory, then look
@@ -195,14 +254,75 @@ export abstract class MockFileSystem implements FileSystem {
   abstract resolve(...paths: string[]): AbsoluteFsPath;
   abstract dirname<T extends string>(file: T): T;
   abstract join<T extends string>(basePath: T, ...paths: string[]): T;
-  abstract relative<T extends PathString>(from: T, to: T): PathSegment;
+  abstract relative<T extends PathString>(from: T, to: T): PathSegment | AbsoluteFsPath;
   abstract basename(filePath: string, extension?: string): PathSegment;
   abstract isRooted(path: string): boolean;
   abstract normalize<T extends PathString>(path: T): T;
   protected abstract splitPath<T extends PathString>(path: T): string[];
 
-  dump(): Folder { return cloneFolder(this._fileTree); }
-  init(folder: Folder): void { this._fileTree = cloneFolder(folder); }
+  dump(): Folder {
+    const {entity} = this.findFromPath(this.resolve('/'));
+    if (entity === null || !isFolder(entity)) {
+      return {};
+    }
+
+    return this.cloneFolder(entity);
+  }
+
+  init(folder: Folder): void {
+    this.mount(this.resolve('/'), folder);
+  }
+
+  mount(path: AbsoluteFsPath, folder: Folder): void {
+    if (this.exists(path)) {
+      throw new Error(`Unable to mount in '${path}' as it already exists.`);
+    }
+    const mountFolder = this.ensureDir(path);
+
+    this.copyInto(folder, mountFolder);
+  }
+
+  private cloneFolder(folder: Folder): Folder {
+    const clone: Folder = {};
+    this.copyInto(folder, clone);
+    return clone;
+  }
+
+  private copyInto(from: Folder, to: Folder): void {
+    for (const path in from) {
+      const canonicalPath = this.getCanonicalPath(path);
+      Object.defineProperty(to, canonicalPath, {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          const item = from[path];
+          let cloned: Entity;
+          if (isSymLink(item)) {
+            cloned = new SymLink(this.getCanonicalPath(item.path));
+          } else if (isFolder(item)) {
+            cloned = this.cloneFolder(item);
+          } else {
+            cloned = item;
+          }
+          Object.defineProperty(to, canonicalPath, {
+            configurable: true,
+            enumerable: true,
+            value: cloned,
+            writable: true,
+          });
+          return cloned;
+        },
+        set: (value) => {
+          Object.defineProperty(to, canonicalPath, {
+            configurable: true,
+            enumerable: true,
+            value: value,
+            writable: true,
+          });
+        },
+      });
+    }
+  }
 
   protected findFromPath(path: AbsoluteFsPath, options?: {followSymLinks: boolean}): FindResult {
     const followSymLinks = !!options && options.followSymLinks;
@@ -213,15 +333,24 @@ export abstract class MockFileSystem implements FileSystem {
     }
     // Convert the root folder to a canonical empty string `""` (on Windows it would be `C:`).
     segments[0] = '';
-    let current: Entity|null = this._fileTree;
+    let current: Entity | null = this._fileTree;
     while (segments.length) {
-      current = current[segments.shift() !];
+      current = current[this.getCanonicalPath(segments.shift()!)];
       if (current === undefined) {
         return {path, entity: null};
       }
-      if (segments.length > 0 && (!isFolder(current))) {
-        current = null;
-        break;
+      if (segments.length > 0) {
+        if (isFile(current)) {
+          // Reaching a file when there's still remaining segments means that the requested path
+          // does not actually exist.
+          current = null;
+          break;
+        }
+        if (isSymLink(current)) {
+          // Intermediate directories that are themselves symlinks should always be followed
+          // regardless of `followSymLinks`, as otherwise the remaining segments would not be found.
+          return this.findFromPath(resolve(current.path, ...segments), {followSymLinks});
+        }
       }
       if (isFile(current)) {
         break;
@@ -238,35 +367,53 @@ export abstract class MockFileSystem implements FileSystem {
   }
 
   protected splitIntoFolderAndFile(path: AbsoluteFsPath): [AbsoluteFsPath, string] {
-    const segments = this.splitPath(path);
-    const file = segments.pop() !;
+    const segments = this.splitPath(this.getCanonicalPath(path));
+    const file = segments.pop()!;
     return [path.substring(0, path.length - file.length - 1) as AbsoluteFsPath, file];
+  }
+
+  protected getCanonicalPath<T extends string>(p: T): T {
+    return this.isCaseSensitive() ? p : (p.toLowerCase() as T);
   }
 }
 export interface FindResult {
   path: AbsoluteFsPath;
-  entity: Entity|null;
+  entity: Entity | null;
 }
 export type Entity = Folder | File | SymLink;
-export interface Folder { [pathSegments: string]: Entity; }
-export type File = string;
+export interface Folder {
+  [pathSegments: string]: Entity;
+}
+export type File = string | Uint8Array;
 export class SymLink {
   constructor(public path: AbsoluteFsPath) {}
 }
 
 class MockFileStats implements FileStats {
   constructor(private entity: Entity) {}
-  isFile(): boolean { return isFile(this.entity); }
-  isDirectory(): boolean { return isFolder(this.entity); }
-  isSymbolicLink(): boolean { return isSymLink(this.entity); }
+  isFile(): boolean {
+    return isFile(this.entity);
+  }
+  isDirectory(): boolean {
+    return isFolder(this.entity);
+  }
+  isSymbolicLink(): boolean {
+    return isSymLink(this.entity);
+  }
 }
 
 class MockFileSystemError extends Error {
-  constructor(public code: string, public path: string, message: string) { super(message); }
+  constructor(
+    public code: string,
+    public path: string,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 export function isFile(item: Entity | null): item is File {
-  return typeof item === 'string';
+  return item instanceof Uint8Array || typeof item === 'string';
 }
 
 export function isSymLink(item: Entity | null): item is SymLink {
@@ -275,19 +422,4 @@ export function isSymLink(item: Entity | null): item is SymLink {
 
 export function isFolder(item: Entity | null): item is Folder {
   return item !== null && !isFile(item) && !isSymLink(item);
-}
-
-function cloneFolder(folder: Folder): Folder {
-  const clone: Folder = {};
-  for (const path in folder) {
-    const item = folder[path];
-    if (isSymLink(item)) {
-      clone[path] = new SymLink(item.path);
-    } else if (isFolder(item)) {
-      clone[path] = cloneFolder(item);
-    } else {
-      clone[path] = folder[path];
-    }
-  }
-  return clone;
 }

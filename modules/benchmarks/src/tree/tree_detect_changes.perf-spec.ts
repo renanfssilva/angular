@@ -1,20 +1,29 @@
 /**
  * @license
- * Copyright Google Inc. All Rights Reserved.
+ * Copyright Google LLC All Rights Reserved.
  *
  * Use of this source code is governed by an MIT-style license that can be
- * found in the LICENSE file at https://angular.io/license
+ * found in the LICENSE file at https://angular.dev/license
  */
 
-import {$} from 'protractor';
-import {runTreeBenchmark} from './test_utils';
+import {By} from 'selenium-webdriver';
+import {useWebDriver} from '../../../utilities/index.js';
+import {runTreeBenchmark} from './test_utils.js';
 
 describe('tree benchmark detect changes perf', () => {
-  it('should work for detectChanges', async() => {
+  const ctx = useWebDriver({enablePerfLogging: true});
+
+  it('should work for detectChanges', async () => {
     await runTreeBenchmark({
+      driver: ctx.driver,
+      baseUrl: ctx.baseUrl,
       id: 'detectChanges',
-      work: () => $('#detectChanges').click(),
-      setup: () => $('#destroyDom').click()
+      work: async () => {
+        await ctx.driver.findElement(By.css('#detectChanges')).click();
+      },
+      setup: async () => {
+        await ctx.driver.findElement(By.css('#destroyDom')).click();
+      },
     });
   });
 });
