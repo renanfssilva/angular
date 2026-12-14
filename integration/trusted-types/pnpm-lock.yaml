@@ -2744,8 +2744,8 @@ packages:
     resolution: {integrity: sha512-snmjEVXy+1LnwXdxhYvTMj1d9tOh4HxkA1YmoayVBeeyR2C14Pum7fcxJIm4SswYspVy866eYNwlH6xC3/VH5g==}
     engines: {node: '>=20.19.0'}
 
-  css-what@8.0.0:
-    resolution: {integrity: sha512-DH0Bqq3DNp5tdOReuNyAA+Ev4Y2GS5FMbZpeTLP6C4CDi0h5nL0BmUPChXw3o/qbHLDWHl49sbNqQVY7bMSDdw==}
+  css-what@8.1.0:
+    resolution: {integrity: sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ==}
     engines: {node: '>=20.19.0'}
 
   custom-event@1.0.1:
@@ -2845,6 +2845,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -2893,8 +2894,8 @@ packages:
     resolution: {integrity: sha512-HqD3yTBfnBxIrbnM1DoD6Pcq8NECnh8d4As1Qgh0z5Gg3jRRIqijury0CL3ghu/edArpUYiYqQiDUQBIs4np3Q==}
     engines: {node: '>=10.0.0'}
 
-  engine.io@6.6.12:
-    resolution: {integrity: sha512-o6WqrYV9WuxuGxpaPLibbqnvgO7YUpVf2Z6hYJNpizzNYCxQbAEu5w9Cm0aW8u4FIefnWCdGM1uZwor6iDRERg==}
+  engine.io@6.6.13:
+    resolution: {integrity: sha512-KoGsH77uceU1N1dyTEYgHTsEk9aEpwraBlzGtgph/OiCX5v3S27h/uwqKi8K2QLxWNoHDKWE/jW0bWbQrwwSmQ==}
     engines: {node: '>=10.2.0'}
 
   enhanced-resolve@5.27.0:
@@ -7084,7 +7085,7 @@ snapshots:
   beasties@0.5.5:
     dependencies:
       css-select: 7.0.0
-      css-what: 8.0.0
+      css-what: 8.1.0
       dom-serializer: 3.1.1
       domhandler: 6.0.1
       htmlparser2: 12.0.0
@@ -7383,12 +7384,12 @@ snapshots:
   css-select@7.0.0:
     dependencies:
       boolbase: 2.0.0
-      css-what: 8.0.0
+      css-what: 8.1.0
       domhandler: 6.0.1
       domutils: 4.0.2
       nth-check: 3.0.1
 
-  css-what@8.0.0: {}
+  css-what@8.1.0: {}
 
   custom-event@1.0.1: {}
 
@@ -7495,7 +7496,7 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.12(supports-color@11.0.0):
+  engine.io@6.6.13(supports-color@11.0.0):
     dependencies:
       '@types/cors': 2.8.19
       '@types/node': 20.19.43
@@ -7505,7 +7506,7 @@ snapshots:
       cors: 2.8.6
       debug: 4.4.3(supports-color@11.0.0)
       engine.io-parser: 5.2.3
-      ws: 8.21.3
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -9150,7 +9151,7 @@ snapshots:
       accepts: 1.3.8
       cors: 2.8.6
       debug: 4.4.3(supports-color@11.0.0)
-      engine.io: 6.6.12(supports-color@11.0.0)
+      engine.io: 6.6.13(supports-color@11.0.0)
       socket.io-adapter: 2.5.8(supports-color@11.0.0)
       socket.io-parser: 4.2.7(supports-color@11.0.0)
     transitivePeerDependencies:
